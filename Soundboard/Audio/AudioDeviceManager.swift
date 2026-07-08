@@ -1,9 +1,12 @@
 import CoreAudio
 import Foundation
+import os
 
 @MainActor
 final class AudioDeviceManager: ObservableObject {
     @Published private(set) var devices: [AudioDevice] = []
+
+    private static let logger = Logger(subsystem: "com.funnietech.soundboard", category: "audio")
 
     var inputDevices: [AudioDevice] { AudioDevice.inputs(from: devices) }
     var outputDevices: [AudioDevice] { AudioDevice.outputs(from: devices) }
@@ -20,6 +23,11 @@ final class AudioDeviceManager: ObservableObject {
 
     func device(uid: String) -> AudioDevice? {
         devices.first { $0.uid == uid }
+    }
+
+    /// Test seam: replaces the published device list without touching CoreAudio.
+    func setDevicesForTesting(_ devices: [AudioDevice]) {
+        self.devices = devices
     }
 
     // MARK: - CoreAudio
@@ -101,12 +109,15 @@ final class AudioDeviceManager: ObservableObject {
             mSelector: kAudioHardwarePropertyDevices,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain)
-        AudioObjectAddPropertyListenerBlock(
+        let status = AudioObjectAddPropertyListenerBlock(
             AudioObjectID(kAudioObjectSystemObject), &address, DispatchQueue.main
         ) { [weak self] _, _ in
             MainActor.assumeIsolated {
                 self?.refresh()
             }
+        }
+        if status != noErr {
+            Self.logger.error("Failed to install hot-plug listener: OSStatus \(status)")
         }
     }
 }

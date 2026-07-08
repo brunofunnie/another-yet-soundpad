@@ -45,6 +45,7 @@ final class AppState: ObservableObject {
         deviceManager.$devices
             .dropFirst()
             .removeDuplicates()
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self else { return }
                 let newSelection = self.resolveSelection()
