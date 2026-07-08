@@ -8,6 +8,8 @@ enum SoundStoreError: Error {
 @MainActor
 final class SoundStore: ObservableObject {
     @Published private(set) var sounds: [Sound] = []
+    var onImport: ((Sound) -> Void)?
+    var onDelete: ((Sound) -> Void)?
 
     let rootURL: URL
     var soundsDirectory: URL { rootURL.appendingPathComponent("Sounds", isDirectory: true) }
@@ -48,6 +50,7 @@ final class SoundStore: ObservableObject {
             try? FileManager.default.removeItem(at: destinationURL)
             throw error
         }
+        onImport?(sound)
         return sound
     }
 
@@ -61,6 +64,7 @@ final class SoundStore: ObservableObject {
     }
 
     func delete(_ sound: Sound) throws {
+        onDelete?(sound)
         var newSounds = sounds
         newSounds.removeAll { $0.id == sound.id }
         try save(newSounds)

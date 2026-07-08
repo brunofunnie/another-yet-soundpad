@@ -98,8 +98,11 @@ struct TrimSheetModifier: ViewModifier {
     }
 }
 
-/// Placeholder — replaced with the real hotkey popover in Task 13.
 struct HotkeySheetModifier: ViewModifier {
     @Binding var target: Sound?
-    func body(content: Content) -> some View { content }
+    func body(content: Content) -> some View {
+        content.sheet(item: $target) { sound in
+            HotkeyPopoverView(sound: sound)
+        }
+    }
 }

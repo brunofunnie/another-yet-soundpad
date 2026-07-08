@@ -9,6 +9,7 @@ final class AppState: ObservableObject {
     let mixerEngine = MixerEngine()
     let monitorEngine = MonitorEngine()
     let player: SoundPlayer
+    private(set) var hotkeyCenter: HotkeyCenter!
 
     @Published var toast: String?
     @Published var micPermissionDenied = false
@@ -53,6 +54,9 @@ final class AppState: ObservableObject {
                 }
             }
             .store(in: &cancellables)
+
+        hotkeyCenter = HotkeyCenter(store: store, player: player)
+        hotkeyCenter.registerAll()
     }
 
     func startAudio() async {
