@@ -11,30 +11,44 @@ struct SoundTileView: View {
     let onDelete: () -> Void
 
     var body: some View {
-        Button(action: onPlay) {
-            VStack(spacing: 8) {
-                Image(systemName: isPlaying ? "speaker.wave.3.fill" : "play.circle")
-                    .font(.system(size: 28))
-                Text(sound.name)
-                    .font(.callout)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
+        ZStack(alignment: .topTrailing) {
+            Button(action: onPlay) {
+                VStack(spacing: 8) {
+                    Image(systemName: isPlaying ? "speaker.wave.3.fill" : "play.circle")
+                        .font(.system(size: 28))
+                    Text(sound.name)
+                        .font(.callout)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, minHeight: 90)
+                .padding(8)
+                .background(
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(isPlaying ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.12))
+                )
             }
-            .frame(maxWidth: .infinity, minHeight: 90)
-            .padding(8)
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(isPlaying ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.12))
-            )
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button("Trim…", action: onTrim)
-            Button("Rename…", action: onRename)
-            Button("Set Hotkey…", action: onHotkey)
-            if isPlaying { Button("Stop", action: onStop) }
-            Divider()
-            Button("Delete", role: .destructive, action: onDelete)
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button("Trim…", action: onTrim)
+                Button("Rename…", action: onRename)
+                Button("Set Hotkey…", action: onHotkey)
+                if isPlaying { Button("Stop", action: onStop) }
+                Divider()
+                Button("Delete", role: .destructive, action: onDelete)
+            }
+
+            if isPlaying {
+                Button(action: onStop) {
+                    Image(systemName: "stop.circle.fill")
+                        .font(.system(size: 18))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, .black.opacity(0.55))
+                        .shadow(color: .black.opacity(0.35), radius: 1.5)
+                }
+                .buttonStyle(.plain)
+                .padding(6)
+            }
         }
     }
 }

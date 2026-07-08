@@ -46,6 +46,9 @@ struct SoundGridView: View {
         }
         .toolbar {
             ToolbarItem {
+                SettingsLink { Label("Settings", systemImage: "gear") }
+            }
+            ToolbarItem {
                 Button("Import", systemImage: "plus") { showImporter = true }
             }
             ToolbarItem {

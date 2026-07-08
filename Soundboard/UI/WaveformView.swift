@@ -7,6 +7,7 @@ struct WaveformView: View {
     let duration: TimeInterval
     @Binding var trimStart: TimeInterval
     @Binding var trimEnd: TimeInterval
+    var playheadTime: TimeInterval? = nil
 
     private let handleWidth: CGFloat = 10
 
@@ -29,6 +30,14 @@ struct WaveformView: View {
                         context.fill(Path(rect),
                                      with: .color(inRegion ? .accentColor : .secondary.opacity(0.4)))
                     }
+                }
+
+                if let playheadTime, duration > 0 {
+                    Rectangle()
+                        .fill(Color.accentColor)
+                        .frame(width: 2)
+                        .frame(maxHeight: .infinity)
+                        .offset(x: width * CGFloat(playheadTime / duration))
                 }
 
                 handle(at: startX)

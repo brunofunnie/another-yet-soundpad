@@ -12,6 +12,8 @@ struct TrimEditorView: View {
     @State private var trimEnd: TimeInterval = 0
     @State private var gain: Float = 1.0
     @State private var loadFailed = false
+    @State private var playhead: TimeInterval?
+    @State private var playheadTask: Task<Void, Never>?
 
     var body: some View {
         VStack(spacing: 16) {
@@ -23,7 +25,8 @@ struct TrimEditorView: View {
                 ProgressView().frame(height: 120)
             } else {
                 WaveformView(peaks: peaks, duration: duration,
-                             trimStart: $trimStart, trimEnd: $trimEnd)
+                             trimStart: $trimStart, trimEnd: $trimEnd,
+                             playheadTime: playhead)
                     .frame(height: 120)
                 HStack {
                     Text(timeString(trimStart)).monospacedDigit()
@@ -45,9 +48,13 @@ struct TrimEditorView: View {
                 Button("Preview", systemImage: "play.fill") {
                     appState.player.preview(url: appState.store.fileURL(for: sound),
                                             trimStart: trimStart, trimEnd: trimEnd, gain: gain)
+                    startPlayheadAnimation()
                 }
                 .disabled(peaks.isEmpty)
-                Button("Stop", systemImage: "stop.fill") { appState.player.stopPreview() }
+                Button("Stop", systemImage: "stop.fill") {
+                    appState.player.stopPreview()
+                    stopPlayheadAnimation()
+                }
                 Spacer()
                 Button("Cancel", role: .cancel) { close() }
                 Button("Save") { save() }
@@ -58,7 +65,37 @@ struct TrimEditorView: View {
         .padding(20)
         .frame(width: 560)
         .task { await load() }
-        .onDisappear { appState.player.stopPreview() }
+        .onDisappear {
+            appState.player.stopPreview()
+            stopPlayheadAnimation()
+        }
+    }
+
+    /// Animates the playhead across the waveform for the duration of the
+    /// trimmed preview, ~30fps, purely cosmetic (no gesture / no audio tie-in).
+    private func startPlayheadAnimation() {
+        playheadTask?.cancel()
+        let start = Date()
+        let previewStart = trimStart
+        let previewDuration = trimEnd - trimStart
+        guard previewDuration > 0 else { return }
+        playheadTask = Task { @MainActor in
+            while !Task.isCancelled {
+                let elapsed = Date().timeIntervalSince(start)
+                if elapsed >= previewDuration {
+                    playhead = nil
+                    break
+                }
+                playhead = previewStart + elapsed
+                try? await Task.sleep(for: .seconds(1.0 / 30.0))
+            }
+        }
+    }
+
+    private func stopPlayheadAnimation() {
+        playheadTask?.cancel()
+        playheadTask = nil
+        playhead = nil
     }
 
     private func load() async {
@@ -87,6 +124,7 @@ struct TrimEditorView: View {
 
     private func close() {
         appState.player.stopPreview()
+        stopPlayheadAnimation()
         dismiss()
     }
 
