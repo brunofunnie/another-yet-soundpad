@@ -1,8 +1,16 @@
 import SwiftUI
 
 struct ContentView: View {
+    @EnvironmentObject var appState: AppState
+
     var body: some View {
-        Text("Soundboard")
-            .frame(minWidth: 480, minHeight: 320)
+        SoundGridView()
+            .overlay(alignment: .bottom) {
+                if let toast = appState.toast {
+                    ToastView(message: toast)
+                        .padding(.bottom, 16)
+                }
+            }
+            .animation(.easeInOut(duration: 0.2), value: appState.toast)
     }
 }
