@@ -73,4 +73,24 @@ final class SoundPlayerBankTests: XCTestCase {
         bank.play(fileAt: missing, segment: (start: 0, count: 100), gain: 1.0, id: UUID(), onFinished: {})
         // No assertion needed — absence of a crash is the pass condition.
     }
+
+    func testStopSuppressesPendingCompletion() throws {
+        let id = UUID()
+        let stale = expectation(description: "stale completion must not fire")
+        stale.isInverted = true
+        bank.play(fileAt: wavURL, segment: (start: 0, count: 22_050), gain: 1.0, id: id) { stale.fulfill() }
+        _ = try renderMaxAmplitude(frames: 4096) // let it start
+        bank.stop(id: id) // bumps generation, node.stop() fires interrupted completion
+        wait(for: [stale], timeout: 1.0)
+    }
+
+    func testRetriggerSuppressesPreviousCompletion() throws {
+        let id = UUID()
+        let stale = expectation(description: "first trigger's completion must not fire")
+        stale.isInverted = true
+        bank.play(fileAt: wavURL, segment: (start: 0, count: 22_050), gain: 1.0, id: id) { stale.fulfill() }
+        _ = try renderMaxAmplitude(frames: 4096)
+        bank.play(fileAt: wavURL, segment: (start: 0, count: 22_050), gain: 1.0, id: id) { } // retrigger: internal node.stop() fires old completion
+        wait(for: [stale], timeout: 1.0)
+    }
 }

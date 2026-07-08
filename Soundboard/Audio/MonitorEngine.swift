@@ -13,6 +13,9 @@ final class MonitorEngine: ObservableObject, SoundOutput {
 
     private var storedVolume: Float = 1.0
 
+    /// Internal accessor for tests: the effective volume on the main mixer.
+    var currentOutputVolume: Float { engine.mainMixerNode.outputVolume }
+
     func setVolume(_ value: Float) {
         storedVolume = value
         engine.mainMixerNode.outputVolume = isMuted ? 0 : value
