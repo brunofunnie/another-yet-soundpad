@@ -81,4 +81,22 @@ final class SoundStoreTests: XCTestCase {
         XCTAssertTrue(store.sounds.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
+
+    func testDeleteFiresOnDeleteOnceAfterSuccess() throws {
+        let store = try SoundStore(rootURL: root)
+        let sound = try store.importSound(from: sourceWAV)
+        var deleted: [Sound] = []
+        store.onDelete = { deleted.append($0) }
+        try store.delete(sound)
+        XCTAssertEqual(deleted.map(\.id), [sound.id])
+    }
+
+    func testDeleteUnknownSoundDoesNotFireOnDelete() throws {
+        let store = try SoundStore(rootURL: root)
+        var fired = false
+        store.onDelete = { _ in fired = true }
+        let ghost = Sound(id: UUID(), name: "ghost", fileName: "ghost.wav")
+        try store.delete(ghost)
+        XCTAssertFalse(fired)
+    }
 }

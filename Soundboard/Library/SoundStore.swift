@@ -64,11 +64,12 @@ final class SoundStore: ObservableObject {
     }
 
     func delete(_ sound: Sound) throws {
-        onDelete?(sound)
+        guard sounds.contains(where: { $0.id == sound.id }) else { return }
         var newSounds = sounds
         newSounds.removeAll { $0.id == sound.id }
         try save(newSounds)
         try? FileManager.default.removeItem(at: fileURL(for: sound))
+        onDelete?(sound)
     }
 
     private func load() throws {
