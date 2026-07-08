@@ -104,6 +104,19 @@ final class SoundPlayerTests: XCTestCase {
         XCTAssertTrue(player.playingIDs.contains(sound.id))
     }
 
+    func testFallbackClearsPlayingStateWhenCompletionNeverArrives() async throws {
+        // SpyOutput never calls onFinished — simulates .dataPlayedBack not
+        // firing, which is the reported "tile playing state never clears" bug.
+        var trimmed = sound!
+        trimmed.trimStart = 0
+        trimmed.trimEnd = 0.2
+        try store.update(trimmed)
+        player.trigger(trimmed)
+        XCTAssertTrue(player.playingIDs.contains(sound.id))
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertFalse(player.playingIDs.contains(sound.id))
+    }
+
     func testInvalidTrimReportsTrimError() throws {
         var errors: [String] = []
         player.onError = { errors.append($0) }
