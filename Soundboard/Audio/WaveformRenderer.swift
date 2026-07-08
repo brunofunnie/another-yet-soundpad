@@ -6,7 +6,6 @@ enum WaveformRenderer {
         let length = Int(file.length)
         guard length > 0, bucketCount > 0 else { return [] }
         let format = file.processingFormat
-        let framesPerBucket = max(1, length / bucketCount)
         var peaks = [Float](repeating: 0, count: bucketCount)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 65_536) else { return peaks }
         file.framePosition = 0
@@ -20,7 +19,7 @@ enum WaveformRenderer {
                 for c in 0..<channels {
                     maxAbs = max(maxAbs, abs(channelData[c][f]))
                 }
-                let bucket = min(bucketCount - 1, (frameIndex + f) / framesPerBucket)
+                let bucket = min(bucketCount - 1, (frameIndex + f) * bucketCount / length)
                 peaks[bucket] = max(peaks[bucket], maxAbs)
             }
             frameIndex += Int(buffer.frameLength)
@@ -28,7 +27,7 @@ enum WaveformRenderer {
         return peaks
     }
 
-    /// Off-main-thread convenience for the UI.
+    /// Convenience overload; call from a background task for large files.
     static func peaks(forFileAt url: URL, bucketCount: Int) async throws -> [Float] {
         let file = try AVAudioFile(forReading: url)
         return try peaks(file: file, bucketCount: bucketCount)
