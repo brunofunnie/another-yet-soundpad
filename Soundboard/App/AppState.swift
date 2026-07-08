@@ -18,14 +18,26 @@ final class AppState: ObservableObject {
     private var toastDismissTask: Task<Void, Never>?
     private var micPermissionResolved = false
 
-    init() {
+    init(storeRoot: URL = SoundStore.defaultRoot()) {
         do {
-            store = try SoundStore(rootURL: SoundStore.defaultRoot())
+            store = try SoundStore(rootURL: storeRoot)
         } catch {
             fatalError("Cannot create library directory: \(error)")
         }
         player = SoundPlayer(mixerOutput: mixerEngine, monitorOutput: monitorEngine, store: store)
         player.onError = { [weak self] message in self?.showToast(message) }
+
+        // Nested ObservableObjects don't publish through @EnvironmentObject —
+        // forward their change signals so views observing AppState re-render.
+        store.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        player.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+        deviceManager.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
 
         // Hot-plug / device-list changes: re-resolve and restart engines if
         // the effective selection changed (e.g. selected mic unplugged).

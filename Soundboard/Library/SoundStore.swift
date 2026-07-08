@@ -19,7 +19,7 @@ final class SoundStore: ObservableObject {
         try load()
     }
 
-    static func defaultRoot() -> URL {
+    nonisolated static func defaultRoot() -> URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("SoundboardForTheMasses", isDirectory: true)
     }
