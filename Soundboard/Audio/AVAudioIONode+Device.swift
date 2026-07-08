@@ -4,6 +4,7 @@ import AudioToolbox
 enum AudioEngineError: Error {
     case noAudioUnit
     case deviceBindFailed(OSStatus)
+    case aggregateCreationFailed
 }
 
 extension AVAudioIONode {

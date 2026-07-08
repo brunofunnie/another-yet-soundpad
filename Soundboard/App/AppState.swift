@@ -90,7 +90,7 @@ final class AppState: ObservableObject {
 
         if micPermissionResolved, !micPermissionDenied, let input = selection.input, let blackHole = selection.blackHole {
             mixerEngine.setMicVolume(Float(defaults.object(forKey: "micVolume") as? Double ?? 1.0))
-            startWithRetry("Virtual mic") { try self.mixerEngine.start(inputDevice: input.id, outputDevice: blackHole.id) }
+            startWithRetry("Virtual mic") { try self.mixerEngine.start(input: input, blackHole: blackHole) }
         } else {
             mixerEngine.stopEngine()
         }

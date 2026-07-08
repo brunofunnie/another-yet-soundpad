@@ -12,6 +12,7 @@ final class MixerEngine: ObservableObject, SoundOutput {
     private var micVolume: Float = 1.0
     private var configObserver: NSObjectProtocol?
     private var lastMicLevelLogDate = Date.distantPast
+    private var aggregateID: AudioDeviceID?
 
     /// Fires when AVAudioEngine posts a configuration-change notification
     /// (coreaudiod restart, device reconfiguration, ...) — the engine has
@@ -48,11 +49,24 @@ final class MixerEngine: ObservableObject, SoundOutput {
         }
     }
 
-    func start(inputDevice: AudioDeviceID, outputDevice: AudioDeviceID) throws {
+    /// Binds engine input AND output to a single private aggregate device
+    /// fusing `input` (mic) and `blackHole`. AVAudioEngine on macOS delivers
+    /// zero IO cycles when inputNode and outputNode are bound to two
+    /// different physical devices, so both sides must share one device.
+    func start(input: AudioDevice, blackHole: AudioDevice) throws {
         engine.stop()
+        micGain.removeTap(onBus: 0)
+        if let aggregateID {
+            AggregateDevice.destroy(aggregateID)
+            self.aggregateID = nil
+        }
+        guard let newAggregateID = AggregateDevice.create(micUID: input.uid, blackHoleUID: blackHole.uid) else {
+            throw AudioEngineError.aggregateCreationFailed
+        }
+        aggregateID = newAggregateID
         // Bind devices before reading formats — the input format depends on the device.
-        try engine.inputNode.bind(to: inputDevice)
-        try engine.outputNode.bind(to: outputDevice)
+        try engine.inputNode.bind(to: newAggregateID)
+        try engine.outputNode.bind(to: newAggregateID)
         let micFormat = engine.inputNode.inputFormat(forBus: 0)
         // connect() replaces any existing connection, so restarts are safe.
         engine.connect(engine.inputNode, to: micGain, format: micFormat)
@@ -65,7 +79,7 @@ final class MixerEngine: ObservableObject, SoundOutput {
         engine.prepare()
         try engine.start()
         isRunning = true
-        Log.audio.info("MixerEngine started: inputDevice=\(inputDevice, privacy: .public) outputDevice=\(outputDevice, privacy: .public) sampleRate=\(micFormat.sampleRate, privacy: .public) channels=\(micFormat.channelCount, privacy: .public) micGain=\(self.micGain.outputVolume, privacy: .public)")
+        Log.audio.info("MixerEngine started: aggregateID=\(newAggregateID, privacy: .public) inputDevice=\(input.id, privacy: .public) outputDevice=\(blackHole.id, privacy: .public) sampleRate=\(micFormat.sampleRate, privacy: .public) channels=\(micFormat.channelCount, privacy: .public) micGain=\(self.micGain.outputVolume, privacy: .public)")
         installMicLevelTap()
     }
 
@@ -73,6 +87,10 @@ final class MixerEngine: ObservableObject, SoundOutput {
         micGain.removeTap(onBus: 0)
         engine.stop()
         isRunning = false
+        if let aggregateID {
+            AggregateDevice.destroy(aggregateID)
+            self.aggregateID = nil
+        }
         Log.audio.info("MixerEngine stopped")
     }
 
