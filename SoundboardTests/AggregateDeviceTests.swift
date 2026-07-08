@@ -9,7 +9,10 @@ final class AggregateDeviceTests: XCTestCase {
               let mic = AudioDevice.inputs(from: devices).first else {
             throw XCTSkip("BlackHole or mic not present")
         }
-        guard let agg = AggregateDevice.create(micUID: mic.uid, blackHoleUID: blackHole.uid) else {
+        // Unique UID so the test never collides with the host app's own aggregate.
+        guard let agg = AggregateDevice.create(
+            micUID: mic.uid, blackHoleUID: blackHole.uid,
+            aggregateUID: "com.funnietech.soundboard.mixer-aggregate.test-\(UUID().uuidString)") else {
             return XCTFail("aggregate creation failed")
         }
         XCTAssertNotEqual(agg, 0)

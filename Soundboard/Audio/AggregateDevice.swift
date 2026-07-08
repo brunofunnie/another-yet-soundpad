@@ -7,10 +7,13 @@ import CoreAudio
 enum AggregateDevice {
     static let uid = "com.funnietech.soundboard.mixer-aggregate"
 
-    static func create(micUID: String, blackHoleUID: String) -> AudioDeviceID? {
+    /// `aggregateUID` must be unique per live aggregate — creating two with the
+    /// same UID (e.g. the app's engine plus a test) fails with 'nope'.
+    static func create(micUID: String, blackHoleUID: String,
+                       aggregateUID: String = AggregateDevice.uid) -> AudioDeviceID? {
         let description: [String: Any] = [
             kAudioAggregateDeviceNameKey: "Soundboard Mixer Router",
-            kAudioAggregateDeviceUIDKey: uid,
+            kAudioAggregateDeviceUIDKey: aggregateUID,
             kAudioAggregateDeviceSubDeviceListKey: [
                 [kAudioSubDeviceUIDKey: micUID],
                 [kAudioSubDeviceUIDKey: blackHoleUID, kAudioSubDeviceDriftCompensationKey: 1],
