@@ -42,4 +42,13 @@ final class MonitorEngineTests: XCTestCase {
         monitor.stopEngine()
         XCTAssertFalse(monitor.canPlay)
     }
+
+    func testConfigurationChangeNotificationTriggersCallback() {
+        let fired = expectation(description: "onConfigurationChange fired")
+        monitor.onConfigurationChange = { fired.fulfill() }
+        NotificationCenter.default.post(
+            name: .AVAudioEngineConfigurationChange,
+            object: monitor.configurationChangeNotificationObject)
+        wait(for: [fired], timeout: 2.0)
+    }
 }

@@ -58,6 +58,11 @@ final class AppState: ObservableObject {
 
         hotkeyCenter = HotkeyCenter(store: store, player: player)
         hotkeyCenter.registerAll()
+
+        // Engines stop themselves on a coreaudiod restart / device
+        // reconfiguration; restartAudio() is idempotent and rebinds devices.
+        mixerEngine.onConfigurationChange = { [weak self] in self?.restartAudio() }
+        monitorEngine.onConfigurationChange = { [weak self] in self?.restartAudio() }
     }
 
     func startAudio() async {
