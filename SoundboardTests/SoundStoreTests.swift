@@ -1,0 +1,75 @@
+import XCTest
+@testable import Soundboard
+
+@MainActor
+final class SoundStoreTests: XCTestCase {
+    var root: URL!
+    var sourceWAV: URL!
+
+    override func setUp() async throws {
+        root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SoundStoreTests-\(UUID().uuidString)", isDirectory: true)
+        sourceWAV = FileManager.default.temporaryDirectory
+            .appendingPathComponent("src-\(UUID().uuidString).wav")
+        try TestAudioFile.makeSineWAV(at: sourceWAV)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: root)
+        try? FileManager.default.removeItem(at: sourceWAV)
+    }
+
+    func testImportCopiesFileAndAppendsSound() throws {
+        let store = try SoundStore(rootURL: root)
+        let sound = try store.importSound(from: sourceWAV)
+        XCTAssertEqual(store.sounds.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.fileURL(for: sound).path))
+        XCTAssertEqual(sound.gain, 1.0)
+        XCTAssertNil(sound.trimStart)
+    }
+
+    func testImportDuplicateNameGetsUniqueFileName() throws {
+        let store = try SoundStore(rootURL: root)
+        let a = try store.importSound(from: sourceWAV)
+        let b = try store.importSound(from: sourceWAV)
+        XCTAssertNotEqual(a.fileName, b.fileName)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.fileURL(for: b).path))
+    }
+
+    func testImportRejectsNonAudioFile() throws {
+        let junk = FileManager.default.temporaryDirectory
+            .appendingPathComponent("junk-\(UUID().uuidString).wav")
+        try Data("not audio".utf8).write(to: junk)
+        defer { try? FileManager.default.removeItem(at: junk) }
+        let store = try SoundStore(rootURL: root)
+        XCTAssertThrowsError(try store.importSound(from: junk))
+        XCTAssertEqual(store.sounds.count, 0)
+    }
+
+    func testPersistenceRoundTrip() throws {
+        var imported: Sound!
+        do {
+            let store = try SoundStore(rootURL: root)
+            imported = try store.importSound(from: sourceWAV)
+            var edited = imported!
+            edited.trimStart = 0.25
+            edited.trimEnd = 0.75
+            edited.name = "Air horn"
+            try store.update(edited)
+        }
+        let reloaded = try SoundStore(rootURL: root)
+        XCTAssertEqual(reloaded.sounds.count, 1)
+        XCTAssertEqual(reloaded.sounds[0].name, "Air horn")
+        XCTAssertEqual(reloaded.sounds[0].trimStart, 0.25)
+        XCTAssertEqual(reloaded.sounds[0].id, imported.id)
+    }
+
+    func testDeleteRemovesSoundAndFile() throws {
+        let store = try SoundStore(rootURL: root)
+        let sound = try store.importSound(from: sourceWAV)
+        let url = store.fileURL(for: sound)
+        try store.delete(sound)
+        XCTAssertTrue(store.sounds.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+}
