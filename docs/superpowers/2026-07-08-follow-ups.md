@@ -24,3 +24,7 @@ Triaged from per-task and final whole-branch reviews. None block merge.
 
 ## Release
 - Distribution builds need Developer ID signing + notarization (dev builds are ad-hoc signed; hardened runtime is disabled under ad-hoc).
+
+## Architecture notes (2026-07-08, post-debug)
+- `MixerEngine` binds both `inputNode` and `outputNode` to a single private aggregate device fusing the selected mic and BlackHole — a dual-device `AVAudioEngine` (input bound to mic, output bound to BlackHole) gets zero IO cycles on macOS, so `AVAudioPlayerNode.play()` never fires and no mic audio flows.
+- App sandbox (`com.apple.security.app-sandbox`) was removed from `Soundboard.entitlements` after it interfered with reliable Core Audio IO under ad-hoc signing on this machine; revisit re-enabling it (with proper audio/file entitlements) for App-Store-style hardening at distribution time.
