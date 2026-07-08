@@ -93,4 +93,20 @@ final class SoundPlayerBankTests: XCTestCase {
         bank.play(fileAt: wavURL, segment: (start: 0, count: 22_050), gain: 1.0, id: id) { } // retrigger: internal node.stop() fires old completion
         wait(for: [stale], timeout: 1.0)
     }
+
+    func testFormatChangeOnSameIdReconnectsWithoutCrash() throws {
+        let stereoURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bank-stereo-\(UUID().uuidString).wav")
+        try TestAudioFile.makeSineWAV(at: stereoURL, duration: 0.5, amplitude: 0.8, channels: 2)
+        addTeardownBlock { try? FileManager.default.removeItem(at: stereoURL) }
+        let id = UUID()
+        bank.play(fileAt: wavURL, segment: (start: 0, count: 4_410), gain: 1.0, id: id, onFinished: {})
+        _ = try renderMaxAmplitude(frames: 2_048)
+        bank.play(fileAt: stereoURL, segment: (start: 0, count: 4_410), gain: 1.0, id: id, onFinished: {})
+        // The reconnect (disconnect + connect with a new format) triggers an
+        // internal engine reconfiguration pause, so give it more render
+        // frames than a fresh connect needs before audio flows again.
+        let amplitude = try renderMaxAmplitude(frames: 16_384)
+        XCTAssertGreaterThan(amplitude, 0.1)
+    }
 }

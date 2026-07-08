@@ -10,6 +10,10 @@ final class SoundPlayerBank {
     // node.stop() fires the completion of the schedule it interrupts; the
     // generation counter lets us ignore those stale callbacks on retrigger.
     private var generations: [UUID: Int] = [:]
+    // The format each node is currently connected with, so we can detect a
+    // channel-count/format change on retrigger and reconnect instead of
+    // crashing (AVFoundation raises on a channel-count mismatch).
+    private var formats: [UUID: AVAudioFormat] = [:]
 
     init(engine: AVAudioEngine, mixer: AVAudioMixerNode) {
         self.engine = engine
@@ -25,11 +29,18 @@ final class SoundPlayerBank {
         let node: AVAudioPlayerNode
         if let existing = nodes[id] {
             node = existing
+            if formats[id] != file.processingFormat {
+                node.stop()
+                engine.disconnectNodeOutput(node)
+                engine.connect(node, to: mixer, format: file.processingFormat)
+                formats[id] = file.processingFormat
+            }
         } else {
             node = AVAudioPlayerNode()
             engine.attach(node)
             engine.connect(node, to: mixer, format: file.processingFormat)
             nodes[id] = node
+            formats[id] = file.processingFormat
         }
         node.stop()
         let generation = (generations[id] ?? 0) + 1
@@ -61,5 +72,6 @@ final class SoundPlayerBank {
         if let node = nodes.removeValue(forKey: id) {
             engine.detach(node)
         }
+        formats.removeValue(forKey: id)
     }
 }
