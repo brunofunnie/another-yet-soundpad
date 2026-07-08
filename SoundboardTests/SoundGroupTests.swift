@@ -105,4 +105,36 @@ final class SoundGroupTests: XCTestCase {
         let members = store.sounds(in: store.groups.first { $0.id == group.id }!)
         XCTAssertEqual(members.map(\.id), [sounds[2].id, sounds[0].id])
     }
+
+    /// `createGroup` filters phantom IDs at write time, so it can never
+    /// produce a group with a dangling member — the only way to exercise
+    /// `sounds(in:)`'s skip-missing path is to hand-write a v2 catalog with
+    /// a dangling ID already baked in and reload.
+    func testDanglingGroupMemberSkippedAndNotCounted() throws {
+        let (_, sounds) = try makeStore(soundCount: 1)
+        let realID = sounds[0].id
+        let danglingID = UUID()
+
+        let catalogURL = root.appendingPathComponent("library.json")
+        let data = try Data(contentsOf: catalogURL)
+        var object = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        object["groups"] = [[
+            "id": UUID().uuidString,
+            "name": "Mixed",
+            "soundIDs": [realID.uuidString, danglingID.uuidString],
+        ]]
+        try JSONSerialization.data(withJSONObject: object).write(to: catalogURL)
+
+        let reloaded = try SoundStore(rootURL: root)
+        XCTAssertEqual(reloaded.groups.count, 1)
+        let members = reloaded.sounds(in: reloaded.groups[0])
+        XCTAssertEqual(members.map(\.id), [realID])
+    }
+
+    func testRenameUnknownGroupThrows() throws {
+        let (store, _) = try makeStore(soundCount: 0)
+        XCTAssertThrowsError(try store.renameGroup(UUID(), to: "New Name")) { error in
+            XCTAssertEqual(error as? SoundStoreError, .groupNotFound)
+        }
+    }
 }
