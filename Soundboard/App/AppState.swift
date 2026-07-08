@@ -72,6 +72,7 @@ final class AppState: ObservableObject {
     /// Each engine start gets one automatic retry before surfacing the error.
     func restartAudio() {
         selection = resolveSelection()
+        Log.audio.info("restartAudio: input=\(self.describe(self.selection.input), privacy: .public) monitor=\(self.describe(self.selection.monitorOutput), privacy: .public) blackHole=\(self.describe(self.selection.blackHole), privacy: .public) micPermissionResolved=\(self.micPermissionResolved, privacy: .public) micPermissionDenied=\(self.micPermissionDenied, privacy: .public)")
         let defaults = UserDefaults.standard
 
         if let monitor = selection.monitorOutput {
@@ -91,9 +92,22 @@ final class AppState: ObservableObject {
     }
 
     private func startWithRetry(_ label: String, _ start: () throws -> Void) {
-        do { return try start() } catch {}
-        do { try start() }
+        do {
+            try start()
+            return
+        } catch {
+            Log.audio.error("\(label, privacy: .public) failed on first attempt: \(error.localizedDescription, privacy: .public)")
+        }
+        do {
+            try start()
+            Log.audio.info("\(label, privacy: .public) succeeded on retry")
+        }
         catch { showToast("\(label) failed: \(error.localizedDescription) — check Settings (⌘,).") }
+    }
+
+    private func describe(_ device: AudioDevice?) -> String {
+        guard let device else { return "none" }
+        return "\(device.name)(\(device.id))"
     }
 
     func showToast(_ message: String) {

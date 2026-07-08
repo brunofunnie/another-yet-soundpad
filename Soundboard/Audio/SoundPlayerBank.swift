@@ -22,10 +22,17 @@ final class SoundPlayerBank {
 
     func play(fileAt url: URL, segment: PlaybackSegment, gain: Float, id: UUID,
               onFinished: @escaping @MainActor () -> Void) {
-        guard engine.isRunning, let file = try? AVAudioFile(forReading: url) else {
+        guard engine.isRunning else {
+            Log.playback.warning("play id=\(id, privacy: .public) aborted: engine not running")
             onFinished()
             return
         }
+        guard let file = try? AVAudioFile(forReading: url) else {
+            Log.playback.warning("play id=\(id, privacy: .public) aborted: file unreadable at \(url.path, privacy: .public)")
+            onFinished()
+            return
+        }
+        Log.playback.info("play id=\(id, privacy: .public) segment=\(segment.start, privacy: .public)+\(segment.count, privacy: .public)")
         let node: AVAudioPlayerNode
         if let existing = nodes[id] {
             node = existing
@@ -51,7 +58,11 @@ final class SoundPlayerBank {
             completionCallbackType: .dataPlayedBack
         ) { [weak self] _ in
             Task { @MainActor in
-                guard self?.generations[id] == generation else { return }
+                guard self?.generations[id] == generation else {
+                    Log.playback.debug("play id=\(id, privacy: .public) completion suppressed as stale")
+                    return
+                }
+                Log.playback.debug("play id=\(id, privacy: .public) completion delivered")
                 onFinished()
             }
         }
