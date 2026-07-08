@@ -93,7 +93,6 @@ final class SoundStore: ObservableObject {
         let group = SoundGroup(id: UUID(), name: name, soundIDs: valid)
         newGroups.append(group)
         try persist(sounds: sounds, groups: newGroups)
-        groups = newGroups
         return group
     }
 
@@ -104,7 +103,6 @@ final class SoundStore: ObservableObject {
         var newGroups = groups
         newGroups[index].name = name
         try persist(sounds: sounds, groups: newGroups)
-        groups = newGroups
     }
 
     func deleteGroup(_ id: UUID) throws {
@@ -112,7 +110,6 @@ final class SoundStore: ObservableObject {
         newGroups.removeAll { $0.id == id }
         guard newGroups.count != groups.count else { return } // idempotent
         try persist(sounds: sounds, groups: newGroups)
-        groups = newGroups
     }
 
     func move(_ soundID: UUID, toGroup groupID: UUID?) throws {
@@ -130,7 +127,6 @@ final class SoundStore: ObservableObject {
             newGroups[index].soundIDs.append(soundID)
         }
         try persist(sounds: sounds, groups: newGroups)
-        groups = newGroups
     }
 
     func group(containing soundID: UUID) -> SoundGroup? {

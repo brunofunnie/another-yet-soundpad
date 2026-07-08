@@ -15,6 +15,17 @@ struct GroupPadView: View {
     @State private var renameText = ""
     @State private var dropTargeted = false
 
+    private var memberCount: Int {
+        appState.store.sounds(in: group).count
+    }
+
+    /// True while any sound belonging to this group is currently playing —
+    /// drives the ember glow so a playing sound tucked inside a collapsed
+    /// group is still visible from the grid.
+    private var isGroupPlaying: Bool {
+        !Set(group.soundIDs).isDisjoint(with: appState.player.playingIDs)
+    }
+
     var body: some View {
         VStack(spacing: 8) {
             Image(systemName: "square.stack.3d.up.fill")
@@ -24,7 +35,7 @@ struct GroupPadView: View {
                 .font(.callout)
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
-            Text("\(group.soundIDs.count) sounds")
+            Text(memberCount == 1 ? "1 sound" : "\(memberCount) sounds")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -38,10 +49,11 @@ struct GroupPadView: View {
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.cornerRadius))
                 .overlay(
                     RoundedRectangle(cornerRadius: Theme.cornerRadius)
-                        .strokeBorder(dropTargeted ? AnyShapeStyle(Theme.emberGradient)
+                        .strokeBorder((dropTargeted || isGroupPlaying) ? AnyShapeStyle(Theme.emberGradient)
                                                    : AnyShapeStyle(Theme.tileBorder),
-                                      lineWidth: dropTargeted ? 2 : 1)
+                                      lineWidth: (dropTargeted || isGroupPlaying) ? 2 : 1)
                 )
+                .shadow(color: isGroupPlaying ? Theme.accent.opacity(0.5) : .clear, radius: 12)
         )
         .popover(isPresented: $showPopover, arrowEdge: .bottom) {
             GroupPopoverView(groupID: group.id,
@@ -49,7 +61,8 @@ struct GroupPadView: View {
                 .environmentObject(appState)
         }
         .dropDestination(for: String.self) { items, _ in
-            guard let raw = items.first, let soundID = UUID(uuidString: raw) else { return false }
+            guard let raw = items.first, let soundID = UUID(uuidString: raw),
+                  appState.store.sounds.contains(where: { $0.id == soundID }) else { return false }
             do { try appState.store.move(soundID, toGroup: group.id); return true }
             catch { appState.showToast("Couldn't move sound into \(group.name)."); return false }
         } isTargeted: { dropTargeted = $0 }

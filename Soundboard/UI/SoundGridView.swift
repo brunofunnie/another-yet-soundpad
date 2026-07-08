@@ -35,10 +35,12 @@ struct SoundGridView: View {
                         soundTile(sound, inGroup: false, appState: appState, targets: sheetTargets)
                             .dropDestination(for: String.self) { items, _ in
                                 guard let raw = items.first, let droppedID = UUID(uuidString: raw),
-                                      droppedID != sound.id else { return false }
+                                      droppedID != sound.id,
+                                      appState.store.sounds.contains(where: { $0.id == droppedID })
+                                else { return false }
                                 do {
                                     try appState.store.createGroup(
-                                        name: "Group \(appState.store.groups.count + 1)",
+                                        name: nextGroupName(for: appState),
                                         soundIDs: [sound.id, droppedID])
                                     return true
                                 } catch {
@@ -199,12 +201,24 @@ struct SoundTileSheetsModifier: ViewModifier {
     private func createGroup() {
         guard let sound = targets.newGroupFor else { return }
         let trimmed = targets.newGroupName.trimmingCharacters(in: .whitespaces)
-        let name = trimmed.isEmpty ? "Group \(appState.store.groups.count + 1)" : trimmed
+        let name = trimmed.isEmpty ? nextGroupName(for: appState) : trimmed
         do { try appState.store.createGroup(name: name, soundIDs: [sound.id]) }
         catch { appState.showToast("Couldn't create group.") }
         targets.newGroupFor = nil
         targets.newGroupName = ""
     }
+}
+
+/// Generates a unique default group name ("Group N"), starting at
+/// `groups.count + 1` and incrementing past any name already in use so two
+/// quick group creations never collide (e.g. after deleting "Group 2").
+@MainActor
+func nextGroupName(for appState: AppState) -> String {
+    var n = appState.store.groups.count + 1
+    while appState.store.groups.contains(where: { $0.name == "Group \(n)" }) {
+        n += 1
+    }
+    return "Group \(n)"
 }
 
 struct TrimSheetModifier: ViewModifier {

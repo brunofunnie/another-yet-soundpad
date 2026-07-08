@@ -15,7 +15,7 @@ struct GroupPopoverView: View {
     var body: some View {
         if let group = appState.store.groups.first(where: { $0.id == groupID }) {
             let columns = Array(repeating: GridItem(.flexible(), spacing: 10),
-                                count: min(max(2, min(8, tilesPerRow)), 3))
+                                count: min(max(2, tilesPerRow), 3))
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 10) {
                     ForEach(appState.store.sounds(in: group)) { sound in
