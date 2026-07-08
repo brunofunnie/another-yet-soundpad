@@ -3,6 +3,12 @@ import SwiftUI
 struct GroupPadView: View {
     @EnvironmentObject var appState: AppState
     let group: SoundGroup
+    /// Grid-owned sheet/alert targets, threaded through to the popover's
+    /// tiles. All tile sheet/alert presentation modifiers stay attached to
+    /// SoundGridView (the window root) — presenting them from inside the
+    /// popover would auto-dismiss it on macOS. See
+    /// `SoundTileSheetTargets.dismissingPopoverFirst(_:)`.
+    let sheetTargets: SoundTileSheetTargets
 
     @State private var showPopover = false
     @State private var showRename = false
@@ -38,7 +44,8 @@ struct GroupPadView: View {
                 )
         )
         .popover(isPresented: $showPopover, arrowEdge: .bottom) {
-            GroupPopoverView(groupID: group.id)
+            GroupPopoverView(groupID: group.id,
+                             targets: sheetTargets.dismissingPopoverFirst($showPopover))
                 .environmentObject(appState)
         }
         .dropDestination(for: String.self) { items, _ in

@@ -29,7 +29,7 @@ struct SoundGridView: View {
             } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: max(2, min(8, tilesPerRow))), spacing: 12) {
                     ForEach(appState.store.groups) { group in
-                        GroupPadView(group: group)
+                        GroupPadView(group: group, sheetTargets: sheetTargets)
                     }
                     ForEach(appState.store.ungroupedSounds) { sound in
                         soundTile(sound, inGroup: false, appState: appState, targets: sheetTargets)
@@ -86,10 +86,13 @@ struct SoundGridView: View {
     }
 }
 
-/// Bundles the sheet/alert targets that live on whichever view presents
-/// tiles (`SoundGridView` for ungrouped tiles, `GroupPopoverView` for tiles
-/// inside a group) so `soundTile(...)` can wire a tile's callbacks without
-/// each presenting view re-declaring the same five `@State` properties.
+/// Bundles the sheet/alert targets so `soundTile(...)` can wire a tile's
+/// callbacks in one place. The backing `@State` and every presentation
+/// modifier (`SoundTileSheetsModifier`) live ONLY on `SoundGridView` — the
+/// persistent window root. Tiles inside a group popover receive the same
+/// grid-owned targets (wrapped via `dismissingPopoverFirst(_:)`), never
+/// their own copy: presenting a `.sheet`/`.alert` from inside an
+/// NSPopover-backed `.popover` auto-dismisses the popover on macOS.
 struct SoundTileSheetTargets {
     @Binding var trimTarget: Sound?
     @Binding var hotkeyTarget: Sound?
@@ -97,6 +100,29 @@ struct SoundTileSheetTargets {
     @Binding var renameText: String
     @Binding var newGroupFor: Sound?
     @Binding var newGroupName: String
+}
+
+extension SoundTileSheetTargets {
+    /// Copy of the targets for use by tiles inside a group popover: setting
+    /// any sheet/alert target first closes the popover, so the presentation
+    /// (attached to `SoundGridView`) opens cleanly over the main window
+    /// instead of fighting the popover's own dismissal.
+    func dismissingPopoverFirst(_ showPopover: Binding<Bool>) -> SoundTileSheetTargets {
+        func closing(_ binding: Binding<Sound?>) -> Binding<Sound?> {
+            Binding(
+                get: { binding.wrappedValue },
+                set: { target in
+                    if target != nil { showPopover.wrappedValue = false }
+                    binding.wrappedValue = target
+                })
+        }
+        return SoundTileSheetTargets(trimTarget: closing($trimTarget),
+                                     hotkeyTarget: closing($hotkeyTarget),
+                                     renameTarget: closing($renameTarget),
+                                     renameText: $renameText,
+                                     newGroupFor: closing($newGroupFor),
+                                     newGroupName: $newGroupName)
+    }
 }
 
 /// The single shared tile factory. Both `SoundGridView` (ungrouped tiles)
@@ -134,9 +160,9 @@ func soundTile(_ sound: Sound, inGroup: Bool, appState: AppState, targets: Sound
         .draggable(sound.id.uuidString)
 }
 
-/// Rename-sound alert, new-group alert, and the trim/hotkey sheets — shared
-/// by `SoundGridView` and `GroupPopoverView` so both attach the exact same
-/// presentation logic to their own local `SoundTileSheetTargets`.
+/// Rename-sound alert, new-group alert, and the trim/hotkey sheets.
+/// Attached ONLY to `SoundGridView` (the window root); popover tiles reach
+/// these same presentations through the grid-owned `SoundTileSheetTargets`.
 struct SoundTileSheetsModifier: ViewModifier {
     let appState: AppState
     let targets: SoundTileSheetTargets

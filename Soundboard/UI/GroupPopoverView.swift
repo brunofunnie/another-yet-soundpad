@@ -3,23 +3,14 @@ import SwiftUI
 struct GroupPopoverView: View {
     @EnvironmentObject var appState: AppState
     let groupID: UUID
+    // Sheet/alert presentation state lives ONLY on SoundGridView (the
+    // persistent window root) — presenting a .sheet/.alert from inside an
+    // NSPopover-backed .popover auto-dismisses the popover on macOS and can
+    // tear the presentation down. This view just forwards the grid-owned
+    // targets into the shared tile factory; it owns no presentation state
+    // and attaches no presentation modifiers.
+    let targets: SoundTileSheetTargets
     @AppStorage("tilesPerRow") private var tilesPerRow = 4
-
-    // Tiles inside the popover use the same shared `soundTile(...)` factory
-    // as `SoundGridView`, wired to this view's own local sheet targets so
-    // trim/hotkey/rename/new-group all keep working for tiles shown here.
-    @State private var trimTarget: Sound?
-    @State private var hotkeyTarget: Sound?
-    @State private var renameTarget: Sound?
-    @State private var renameText = ""
-    @State private var newGroupFor: Sound?
-    @State private var newGroupName = ""
-
-    private var sheetTargets: SoundTileSheetTargets {
-        SoundTileSheetTargets(trimTarget: $trimTarget, hotkeyTarget: $hotkeyTarget,
-                               renameTarget: $renameTarget, renameText: $renameText,
-                               newGroupFor: $newGroupFor, newGroupName: $newGroupName)
-    }
 
     var body: some View {
         if let group = appState.store.groups.first(where: { $0.id == groupID }) {
@@ -28,14 +19,13 @@ struct GroupPopoverView: View {
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 10) {
                     ForEach(appState.store.sounds(in: group)) { sound in
-                        soundTile(sound, inGroup: true, appState: appState, targets: sheetTargets)
+                        soundTile(sound, inGroup: true, appState: appState, targets: targets)
                     }
                 }
                 .padding(12)
             }
             .frame(minWidth: 340, maxWidth: 480, minHeight: 120, maxHeight: 360)
             .background(.ultraThinMaterial)
-            .modifier(SoundTileSheetsModifier(appState: appState, targets: sheetTargets))
         } else {
             Text("Group deleted").padding()
         }
