@@ -10,13 +10,19 @@ struct SoundTileView: View {
     let onRename: () -> Void
     let onDelete: () -> Void
     let onVolumeChange: (Float) -> Void
+    let onMoveToGroup: ((UUID?) -> Void)?
+    let groupsProvider: () -> [SoundGroup]
+    let onNewGroup: (() -> Void)?
+    let isInGroup: Bool
 
     @State private var isHovering = false
     @State private var volume: Double
 
     init(sound: Sound, isPlaying: Bool, onPlay: @escaping () -> Void, onStop: @escaping () -> Void,
          onTrim: @escaping () -> Void, onHotkey: @escaping () -> Void, onRename: @escaping () -> Void,
-         onDelete: @escaping () -> Void, onVolumeChange: @escaping (Float) -> Void) {
+         onDelete: @escaping () -> Void, onVolumeChange: @escaping (Float) -> Void,
+         onMoveToGroup: ((UUID?) -> Void)? = nil, groupsProvider: @escaping () -> [SoundGroup] = { [] },
+         onNewGroup: (() -> Void)? = nil, isInGroup: Bool = false) {
         self.sound = sound
         self.isPlaying = isPlaying
         self.onPlay = onPlay
@@ -26,6 +32,10 @@ struct SoundTileView: View {
         self.onRename = onRename
         self.onDelete = onDelete
         self.onVolumeChange = onVolumeChange
+        self.onMoveToGroup = onMoveToGroup
+        self.groupsProvider = groupsProvider
+        self.onNewGroup = onNewGroup
+        self.isInGroup = isInGroup
         _volume = State(initialValue: Double(sound.gain))
     }
 
@@ -84,6 +94,16 @@ struct SoundTileView: View {
             Button("Rename…", action: onRename)
             Button("Set Hotkey…", action: onHotkey)
             if isPlaying { Button("Stop", action: onStop) }
+            if let onMoveToGroup {
+                Menu("Move to Group") {
+                    ForEach(groupsProvider()) { group in
+                        Button(group.name) { onMoveToGroup(group.id) }
+                    }
+                    Divider()
+                    Button("New Group…") { onNewGroup?() }
+                    if isInGroup { Button("Remove from Group") { onMoveToGroup(nil) } }
+                }
+            }
             Divider()
             Button("Delete", role: .destructive, action: onDelete)
         }

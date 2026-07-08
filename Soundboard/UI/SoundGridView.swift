@@ -8,11 +8,19 @@ struct SoundGridView: View {
     @State private var hotkeyTarget: Sound?
     @State private var renameTarget: Sound?
     @State private var renameText = ""
+    @State private var newGroupFor: Sound?
+    @State private var newGroupName = ""
     @State private var showImporter = false
+
+    private var sheetTargets: SoundTileSheetTargets {
+        SoundTileSheetTargets(trimTarget: $trimTarget, hotkeyTarget: $hotkeyTarget,
+                               renameTarget: $renameTarget, renameText: $renameText,
+                               newGroupFor: $newGroupFor, newGroupName: $newGroupName)
+    }
 
     var body: some View {
         ScrollView {
-            if appState.store.sounds.isEmpty {
+            if appState.store.groups.isEmpty && appState.store.ungroupedSounds.isEmpty {
                 ContentUnavailableView(
                     "No sounds yet",
                     systemImage: "waveform.badge.plus",
@@ -20,22 +28,24 @@ struct SoundGridView: View {
                     .padding(.top, 80)
             } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: max(2, min(8, tilesPerRow))), spacing: 12) {
-                    ForEach(appState.store.sounds) { sound in
-                        SoundTileView(
-                            sound: sound,
-                            isPlaying: appState.player.playingIDs.contains(sound.id),
-                            onPlay: { appState.player.trigger(sound) },
-                            onStop: { appState.player.stop(sound) },
-                            onTrim: { trimTarget = sound },
-                            onHotkey: { hotkeyTarget = sound },
-                            onRename: { renameTarget = sound; renameText = sound.name },
-                            onDelete: { delete(sound) },
-                            onVolumeChange: { gain in
-                                var updated = sound
-                                updated.gain = gain
-                                do { try appState.store.update(updated) }
-                                catch { appState.showToast("Couldn't save volume for \(sound.name).") }
-                            })
+                    ForEach(appState.store.groups) { group in
+                        GroupPadView(group: group)
+                    }
+                    ForEach(appState.store.ungroupedSounds) { sound in
+                        soundTile(sound, inGroup: false, appState: appState, targets: sheetTargets)
+                            .dropDestination(for: String.self) { items, _ in
+                                guard let raw = items.first, let droppedID = UUID(uuidString: raw),
+                                      droppedID != sound.id else { return false }
+                                do {
+                                    try appState.store.createGroup(
+                                        name: "Group \(appState.store.groups.count + 1)",
+                                        soundIDs: [sound.id, droppedID])
+                                    return true
+                                } catch {
+                                    appState.showToast("Couldn't create group.")
+                                    return false
+                                }
+                            }
                     }
                 }
                 .padding(12)
@@ -63,18 +73,7 @@ struct SoundGridView: View {
                     .disabled(appState.player.playingIDs.isEmpty)
             }
         }
-        .alert("Rename Sound", isPresented: Binding(
-            get: { renameTarget != nil },
-            set: { if !$0 { renameTarget = nil } })
-        ) {
-            TextField("Name", text: $renameText)
-            Button("Rename") { rename() }
-            Button("Cancel", role: .cancel) {}
-        }
-        // Tasks 11 and 13 attach the trim sheet and hotkey popover to
-        // trimTarget / hotkeyTarget here.
-        .modifier(TrimSheetModifier(target: $trimTarget))
-        .modifier(HotkeySheetModifier(target: $hotkeyTarget))
+        .modifier(SoundTileSheetsModifier(appState: appState, targets: sheetTargets))
     }
 
     private func importFiles(_ urls: [URL]) {
@@ -85,17 +84,100 @@ struct SoundGridView: View {
             catch { appState.showToast("Couldn't import \(url.lastPathComponent).") }
         }
     }
+}
 
-    private func rename() {
-        guard var sound = renameTarget else { return }
-        sound.name = renameText.trimmingCharacters(in: .whitespaces)
-        if !sound.name.isEmpty { try? appState.store.update(sound) }
-        renameTarget = nil
+/// Bundles the sheet/alert targets that live on whichever view presents
+/// tiles (`SoundGridView` for ungrouped tiles, `GroupPopoverView` for tiles
+/// inside a group) so `soundTile(...)` can wire a tile's callbacks without
+/// each presenting view re-declaring the same five `@State` properties.
+struct SoundTileSheetTargets {
+    @Binding var trimTarget: Sound?
+    @Binding var hotkeyTarget: Sound?
+    @Binding var renameTarget: Sound?
+    @Binding var renameText: String
+    @Binding var newGroupFor: Sound?
+    @Binding var newGroupName: String
+}
+
+/// The single shared tile factory. Both `SoundGridView` (ungrouped tiles)
+/// and `GroupPopoverView` (tiles inside a group) call this instead of each
+/// constructing `SoundTileView` themselves, so the callback wiring exists
+/// in exactly one place.
+@MainActor
+@ViewBuilder
+func soundTile(_ sound: Sound, inGroup: Bool, appState: AppState, targets: SoundTileSheetTargets) -> some View {
+    SoundTileView(
+        sound: sound,
+        isPlaying: appState.player.playingIDs.contains(sound.id),
+        onPlay: { appState.player.trigger(sound) },
+        onStop: { appState.player.stop(sound) },
+        onTrim: { targets.trimTarget = sound },
+        onHotkey: { targets.hotkeyTarget = sound },
+        onRename: { targets.renameTarget = sound; targets.renameText = sound.name },
+        onDelete: {
+            appState.player.stop(sound)
+            try? appState.store.delete(sound)
+        },
+        onVolumeChange: { gain in
+            var updated = sound
+            updated.gain = gain
+            do { try appState.store.update(updated) }
+            catch { appState.showToast("Couldn't save volume for \(sound.name).") }
+        },
+        onMoveToGroup: { groupID in
+            do { try appState.store.move(sound.id, toGroup: groupID) }
+            catch { appState.showToast("Couldn't move \(sound.name).") }
+        },
+        groupsProvider: { appState.store.groups },
+        onNewGroup: { targets.newGroupFor = sound },
+        isInGroup: inGroup)
+        .draggable(sound.id.uuidString)
+}
+
+/// Rename-sound alert, new-group alert, and the trim/hotkey sheets — shared
+/// by `SoundGridView` and `GroupPopoverView` so both attach the exact same
+/// presentation logic to their own local `SoundTileSheetTargets`.
+struct SoundTileSheetsModifier: ViewModifier {
+    let appState: AppState
+    let targets: SoundTileSheetTargets
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Rename Sound", isPresented: Binding(
+                get: { targets.renameTarget != nil },
+                set: { if !$0 { targets.renameTarget = nil } })
+            ) {
+                TextField("Name", text: targets.$renameText)
+                Button("Rename") { rename() }
+                Button("Cancel", role: .cancel) {}
+            }
+            .alert("New Group", isPresented: Binding(
+                get: { targets.newGroupFor != nil },
+                set: { if !$0 { targets.newGroupFor = nil } })
+            ) {
+                TextField("Name", text: targets.$newGroupName)
+                Button("Create") { createGroup() }
+                Button("Cancel", role: .cancel) { targets.newGroupName = "" }
+            }
+            .modifier(TrimSheetModifier(target: targets.$trimTarget))
+            .modifier(HotkeySheetModifier(target: targets.$hotkeyTarget))
     }
 
-    private func delete(_ sound: Sound) {
-        appState.player.stop(sound)
-        try? appState.store.delete(sound)
+    private func rename() {
+        guard var sound = targets.renameTarget else { return }
+        sound.name = targets.renameText.trimmingCharacters(in: .whitespaces)
+        if !sound.name.isEmpty { try? appState.store.update(sound) }
+        targets.renameTarget = nil
+    }
+
+    private func createGroup() {
+        guard let sound = targets.newGroupFor else { return }
+        let trimmed = targets.newGroupName.trimmingCharacters(in: .whitespaces)
+        let name = trimmed.isEmpty ? "Group \(appState.store.groups.count + 1)" : trimmed
+        do { try appState.store.createGroup(name: name, soundIDs: [sound.id]) }
+        catch { appState.showToast("Couldn't create group.") }
+        targets.newGroupFor = nil
+        targets.newGroupName = ""
     }
 }
 
