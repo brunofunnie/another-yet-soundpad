@@ -89,10 +89,13 @@ struct SoundGridView: View {
     }
 }
 
-/// Placeholder — replaced with the real trim sheet in Task 11.
 struct TrimSheetModifier: ViewModifier {
     @Binding var target: Sound?
-    func body(content: Content) -> some View { content }
+    func body(content: Content) -> some View {
+        content.sheet(item: $target) { sound in
+            TrimEditorView(sound: sound)
+        }
+    }
 }
 
 /// Placeholder — replaced with the real hotkey popover in Task 13.
