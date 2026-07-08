@@ -13,6 +13,8 @@ struct SoundboardApp: App {
         Settings {
             SettingsView()
                 .environmentObject(appState)
+                .preferredColorScheme(.dark)
+                .tint(Theme.accent)
         }
     }
 }

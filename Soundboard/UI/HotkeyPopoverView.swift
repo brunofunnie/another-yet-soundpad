@@ -13,5 +13,7 @@ struct HotkeyPopoverView: View {
                 .foregroundStyle(.secondary)
         }
         .padding(20)
+        .background(.ultraThinMaterial)
+        .preferredColorScheme(.dark)
     }
 }
