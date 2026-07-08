@@ -32,16 +32,17 @@ struct WaveformView: View {
                 }
 
                 handle(at: startX)
-                    .gesture(DragGesture(minimumDistance: 1).onChanged { value in
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("waveform")).onChanged { value in
                         let t = Double(value.location.x / width) * duration
                         trimStart = min(max(0, t), trimEnd - 0.01)
                     })
                 handle(at: endX)
-                    .gesture(DragGesture(minimumDistance: 1).onChanged { value in
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("waveform")).onChanged { value in
                         let t = Double(value.location.x / width) * duration
                         trimEnd = max(min(duration, t), trimStart + 0.01)
                     })
             }
+            .coordinateSpace(name: "waveform")
         }
     }
 

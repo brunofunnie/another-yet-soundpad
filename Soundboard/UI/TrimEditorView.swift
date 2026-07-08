@@ -58,6 +58,7 @@ struct TrimEditorView: View {
         .padding(20)
         .frame(width: 560)
         .task { await load() }
+        .onDisappear { appState.player.stopPreview() }
     }
 
     private func load() async {
