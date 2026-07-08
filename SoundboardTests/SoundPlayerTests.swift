@@ -1,0 +1,97 @@
+import XCTest
+import AVFoundation
+@testable import Soundboard
+
+@MainActor
+final class SpyOutput: SoundOutput {
+    var canPlay = true
+    var played: [(url: URL, segment: PlaybackSegment, gain: Float, id: UUID)] = []
+    var finishHandlers: [UUID: @MainActor () -> Void] = [:]
+    var stopped: [UUID] = []
+    var stopAllCount = 0
+
+    func play(fileAt url: URL, segment: PlaybackSegment, gain: Float, id: UUID,
+              onFinished: @escaping @MainActor () -> Void) {
+        played.append((url, segment, gain, id))
+        finishHandlers[id] = onFinished
+    }
+    func stop(id: UUID) { stopped.append(id) }
+    func stopAll() { stopAllCount += 1 }
+}
+
+@MainActor
+final class SoundPlayerTests: XCTestCase {
+    var store: SoundStore!
+    var mixer: SpyOutput!
+    var monitor: SpyOutput!
+    var player: SoundPlayer!
+    var sound: Sound!
+
+    override func setUp() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SoundPlayerTests-\(UUID().uuidString)", isDirectory: true)
+        store = try SoundStore(rootURL: root)
+        let wav = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sp-\(UUID().uuidString).wav")
+        try TestAudioFile.makeSineWAV(at: wav, duration: 1.0) // 44100 frames
+        sound = try store.importSound(from: wav)
+        mixer = SpyOutput()
+        monitor = SpyOutput()
+        player = SoundPlayer(mixerOutput: mixer, monitorOutput: monitor, store: store)
+        addTeardownBlock { [root, wav] in
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: wav)
+        }
+    }
+
+    func testTriggerSchedulesOnBothOutputsWithTrimApplied() throws {
+        var trimmed = sound!
+        trimmed.trimStart = 0.25
+        trimmed.trimEnd = 0.75
+        try store.update(trimmed)
+        player.trigger(trimmed)
+        XCTAssertEqual(mixer.played.count, 1)
+        XCTAssertEqual(monitor.played.count, 1)
+        XCTAssertEqual(mixer.played[0].segment.start, 11_025)
+        XCTAssertEqual(mixer.played[0].segment.count, 22_050)
+        XCTAssertTrue(player.playingIDs.contains(sound.id))
+    }
+
+    func testFinishClearsPlayingState() {
+        player.trigger(sound)
+        monitor.finishHandlers[sound.id]?()
+        XCTAssertFalse(player.playingIDs.contains(sound.id))
+    }
+
+    func testStopStopsBothOutputs() {
+        player.trigger(sound)
+        player.stop(sound)
+        XCTAssertEqual(mixer.stopped, [sound.id])
+        XCTAssertEqual(monitor.stopped, [sound.id])
+        XCTAssertFalse(player.playingIDs.contains(sound.id))
+    }
+
+    func testStopAll() {
+        player.trigger(sound)
+        player.stopAll()
+        XCTAssertEqual(mixer.stopAllCount, 1)
+        XCTAssertEqual(monitor.stopAllCount, 1)
+        XCTAssertTrue(player.playingIDs.isEmpty)
+    }
+
+    func testMissingFileReportsError() throws {
+        var errors: [String] = []
+        player.onError = { errors.append($0) }
+        var ghost = sound!
+        ghost.fileName = "deleted.wav"
+        player.trigger(ghost)
+        XCTAssertEqual(errors.count, 1)
+        XCTAssertTrue(mixer.played.isEmpty)
+    }
+
+    func testPreviewGoesToMonitorOnly() {
+        player.preview(url: store.fileURL(for: sound), trimStart: 0, trimEnd: 0.5, gain: 1.0)
+        XCTAssertEqual(monitor.played.count, 1)
+        XCTAssertTrue(mixer.played.isEmpty)
+    }
+}
