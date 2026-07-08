@@ -64,6 +64,15 @@ final class SoundStoreTests: XCTestCase {
         XCTAssertEqual(reloaded.sounds[0].id, imported.id)
     }
 
+    func testUpdateUnknownSoundThrowsSoundNotFound() throws {
+        let store = try SoundStore(rootURL: root)
+        let ghost = Sound(id: UUID(), name: "Ghost", fileName: "ghost.wav")
+        XCTAssertThrowsError(try store.update(ghost)) { error in
+            XCTAssertEqual(error as? SoundStoreError, .soundNotFound)
+        }
+        XCTAssertEqual(store.sounds.count, 0)
+    }
+
     func testDeleteRemovesSoundAndFile() throws {
         let store = try SoundStore(rootURL: root)
         let sound = try store.importSound(from: sourceWAV)

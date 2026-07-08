@@ -1,6 +1,10 @@
 import AVFoundation
 import Foundation
 
+enum SoundStoreError: Error {
+    case soundNotFound
+}
+
 @MainActor
 final class SoundStore: ObservableObject {
     @Published private(set) var sounds: [Sound] = []
@@ -35,23 +39,32 @@ final class SoundStore: ObservableObject {
             counter += 1
             fileName = "\(baseName)-\(counter).\(ext)"
         }
-        try FileManager.default.copyItem(at: sourceURL, to: soundsDirectory.appendingPathComponent(fileName))
+        let destinationURL = soundsDirectory.appendingPathComponent(fileName)
+        try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
         let sound = Sound(id: UUID(), name: baseName, fileName: fileName)
-        sounds.append(sound)
-        try save()
+        do {
+            try save(sounds + [sound])
+        } catch {
+            try? FileManager.default.removeItem(at: destinationURL)
+            throw error
+        }
         return sound
     }
 
     func update(_ sound: Sound) throws {
-        guard let index = sounds.firstIndex(where: { $0.id == sound.id }) else { return }
-        sounds[index] = sound
-        try save()
+        guard let index = sounds.firstIndex(where: { $0.id == sound.id }) else {
+            throw SoundStoreError.soundNotFound
+        }
+        var newSounds = sounds
+        newSounds[index] = sound
+        try save(newSounds)
     }
 
     func delete(_ sound: Sound) throws {
-        sounds.removeAll { $0.id == sound.id }
+        var newSounds = sounds
+        newSounds.removeAll { $0.id == sound.id }
+        try save(newSounds)
         try? FileManager.default.removeItem(at: fileURL(for: sound))
-        try save()
     }
 
     private func load() throws {
@@ -59,9 +72,10 @@ final class SoundStore: ObservableObject {
         sounds = try JSONDecoder().decode([Sound].self, from: Data(contentsOf: catalogURL))
     }
 
-    private func save() throws {
+    private func save(_ newSounds: [Sound]) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(sounds).write(to: catalogURL, options: .atomic)
+        try encoder.encode(newSounds).write(to: catalogURL, options: .atomic)
+        sounds = newSounds
     }
 }
