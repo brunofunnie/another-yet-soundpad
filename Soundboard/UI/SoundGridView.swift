@@ -29,7 +29,13 @@ struct SoundGridView: View {
                             onTrim: { trimTarget = sound },
                             onHotkey: { hotkeyTarget = sound },
                             onRename: { renameTarget = sound; renameText = sound.name },
-                            onDelete: { delete(sound) })
+                            onDelete: { delete(sound) },
+                            onVolumeChange: { gain in
+                                var updated = sound
+                                updated.gain = gain
+                                do { try appState.store.update(updated) }
+                                catch { appState.showToast("Couldn't save volume for \(sound.name).") }
+                            })
                     }
                 }
                 .padding(12)
