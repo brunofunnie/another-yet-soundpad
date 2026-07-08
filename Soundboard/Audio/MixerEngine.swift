@@ -25,6 +25,10 @@ final class MixerEngine: ObservableObject, SoundOutput {
         engine.connect(engine.inputNode, to: micGain, format: micFormat)
         engine.connect(micGain, to: engine.mainMixerNode, format: micFormat)
         micGain.outputVolume = micVolume
+        // Explicit connect: the implicit mixer -> output auto-connection
+        // freezes its format at first touch and can go stale after a
+        // device rebind, so (re)connect explicitly with format: nil.
+        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: nil)
         engine.prepare()
         try engine.start()
         isRunning = true

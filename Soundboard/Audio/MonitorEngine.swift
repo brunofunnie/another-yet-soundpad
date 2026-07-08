@@ -24,8 +24,11 @@ final class MonitorEngine: ObservableObject, SoundOutput {
     func start(outputDevice: AudioDeviceID) throws {
         engine.stop()
         try engine.outputNode.bind(to: outputDevice)
-        // Touch mainMixerNode so the engine auto-connects mixer -> output.
         engine.mainMixerNode.outputVolume = isMuted ? 0 : storedVolume
+        // Explicit connect: the implicit mixer -> output auto-connection
+        // freezes its format at first touch and can go stale after a
+        // device rebind, so (re)connect explicitly with format: nil.
+        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: nil)
         engine.prepare()
         try engine.start()
         isRunning = true
