@@ -1,0 +1,48 @@
+name: Soundboard
+options:
+  bundleIdPrefix: com.funnietech
+  deploymentTarget:
+    macOS: "14.0"
+packages:
+  KeyboardShortcuts:
+    url: https://github.com/sindresorhus/KeyboardShortcuts
+    from: 2.0.0
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+targets:
+  Soundboard:
+    type: application
+    platform: macOS
+    sources: [Soundboard]
+    dependencies:
+      - package: KeyboardShortcuts
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.funnietech.soundboard
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Soundboard mixes your microphone with sound clips and sends both to the virtual microphone that other apps listen to."
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.music
+        CODE_SIGN_ENTITLEMENTS: Soundboard/Soundboard.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_IDENTITY: "-"
+  SoundboardTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [SoundboardTests]
+    dependencies:
+      - target: Soundboard
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Soundboard:
+    build:
+      targets:
+        Soundboard: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets: [SoundboardTests]
