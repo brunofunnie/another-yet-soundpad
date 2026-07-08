@@ -94,4 +94,27 @@ final class SoundPlayerTests: XCTestCase {
         XCTAssertEqual(monitor.played.count, 1)
         XCTAssertTrue(mixer.played.isEmpty)
     }
+
+    func testRetriggerSchedulesOnBothOutputsAgain() {
+        player.trigger(sound)
+        player.trigger(sound)
+        XCTAssertEqual(mixer.played.count, 2)
+        XCTAssertEqual(monitor.played.count, 2)
+        XCTAssertEqual(mixer.played[1].id, sound.id)
+        XCTAssertTrue(player.playingIDs.contains(sound.id))
+    }
+
+    func testInvalidTrimReportsTrimError() throws {
+        var errors: [String] = []
+        player.onError = { errors.append($0) }
+        var degenerate = sound!
+        degenerate.trimStart = 0.5
+        degenerate.trimEnd = 0.5
+        try store.update(degenerate)
+        player.trigger(degenerate)
+        XCTAssertEqual(errors.count, 1)
+        XCTAssertTrue(errors[0].contains("trim range is invalid"))
+        XCTAssertTrue(mixer.played.isEmpty)
+        XCTAssertFalse(player.playingIDs.contains(sound.id))
+    }
 }

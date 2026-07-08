@@ -19,12 +19,15 @@ final class SoundPlayer: ObservableObject {
 
     func trigger(_ sound: Sound) {
         let url = store.fileURL(for: sound)
-        guard let file = try? AVAudioFile(forReading: url),
-              let segment = TrimMath.frameRange(
-                  trimStart: sound.trimStart, trimEnd: sound.trimEnd,
-                  sampleRate: file.processingFormat.sampleRate, fileLength: file.length)
-        else {
+        guard let file = try? AVAudioFile(forReading: url) else {
             onError?("Can't play \"\(sound.name)\" — file missing or unreadable.")
+            return
+        }
+        guard let segment = TrimMath.frameRange(
+            trimStart: sound.trimStart, trimEnd: sound.trimEnd,
+            sampleRate: file.processingFormat.sampleRate, fileLength: file.length)
+        else {
+            onError?("Can't play \"\(sound.name)\" — trim range is invalid.")
             return
         }
         playingIDs.insert(sound.id)
