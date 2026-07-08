@@ -51,17 +51,20 @@ struct SoundTileView: View {
             }
             .frame(maxWidth: .infinity, minHeight: 90)
             .padding(8)
-            .padding(.bottom, isHovering ? 14 : 0)
             .contentShape(RoundedRectangle(cornerRadius: Theme.cornerRadius))
             .onTapGesture(perform: onPlay) // fires on mouse RELEASE
 
+            // Floats over the tile's bottom edge — must not affect tile size.
             if isHovering {
                 Slider(value: $volume, in: 0...2) { editing in
                     if !editing { onVolumeChange(Float(volume)) }
                 }
                 .controlSize(.mini)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 6)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(.ultraThinMaterial, in: Capsule())
+                .padding(.horizontal, 8)
+                .padding(.bottom, 5)
                 .transition(.opacity)
             }
         }
