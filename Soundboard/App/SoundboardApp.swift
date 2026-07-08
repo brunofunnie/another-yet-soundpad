@@ -10,5 +10,9 @@ struct SoundboardApp: App {
                 .environmentObject(appState)
                 .task { await appState.startAudio() }
         }
+        Settings {
+            SettingsView()
+                .environmentObject(appState)
+        }
     }
 }
