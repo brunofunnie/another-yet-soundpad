@@ -16,6 +16,7 @@ final class AppState: ObservableObject {
 
     private var cancellables: Set<AnyCancellable> = []
     private var toastDismissTask: Task<Void, Never>?
+    private var micPermissionResolved = false
 
     init() {
         do {
@@ -45,6 +46,7 @@ final class AppState: ObservableObject {
     func startAudio() async {
         let granted = await requestMicAccess()
         micPermissionDenied = !granted
+        micPermissionResolved = true
         restartAudio()
     }
 
@@ -63,7 +65,7 @@ final class AppState: ObservableObject {
             monitorEngine.stopEngine()
         }
 
-        if !micPermissionDenied, let input = selection.input, let blackHole = selection.blackHole {
+        if micPermissionResolved, !micPermissionDenied, let input = selection.input, let blackHole = selection.blackHole {
             mixerEngine.setMicVolume(Float(defaults.object(forKey: "micVolume") as? Double ?? 1.0))
             startWithRetry("Virtual mic") { try self.mixerEngine.start(inputDevice: input.id, outputDevice: blackHole.id) }
         } else {
