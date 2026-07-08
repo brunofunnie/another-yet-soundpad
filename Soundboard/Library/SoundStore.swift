@@ -74,7 +74,16 @@ final class SoundStore: ObservableObject {
 
     private func load() throws {
         guard FileManager.default.fileExists(atPath: catalogURL.path) else { return }
-        sounds = try JSONDecoder().decode([Sound].self, from: Data(contentsOf: catalogURL))
+        let data = try Data(contentsOf: catalogURL)
+        do {
+            sounds = try JSONDecoder().decode([Sound].self, from: data)
+        } catch {
+            // Corrupt/incompatible catalog: quarantine it and start fresh
+            // rather than bricking launch with a fatalError upstream.
+            let quarantineURL = rootURL.appendingPathComponent("library.json.corrupt-\(UUID().uuidString)")
+            try? FileManager.default.moveItem(at: catalogURL, to: quarantineURL)
+            sounds = []
+        }
     }
 
     private func save(_ newSounds: [Sound]) throws {

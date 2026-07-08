@@ -17,7 +17,7 @@ struct StatusBanner: View {
         } else if appState.micPermissionDenied {
             banner(
                 icon: "mic.slash.fill",
-                text: "Microphone access denied — your voice won't reach the virtual mic.",
+                text: "Microphone access denied — nothing will reach the virtual mic until access is granted.",
                 tint: .red
             ) {
                 Button("Open System Settings") {

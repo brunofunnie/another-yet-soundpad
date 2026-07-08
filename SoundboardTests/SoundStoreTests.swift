@@ -99,4 +99,24 @@ final class SoundStoreTests: XCTestCase {
         try store.delete(ghost)
         XCTAssertFalse(fired)
     }
+
+    func testCorruptCatalogRecoversEmptyAndRenamesFileAside() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data("{definitely not json".utf8).write(to: root.appendingPathComponent("library.json"))
+        let store = try SoundStore(rootURL: root)
+        XCTAssertTrue(store.sounds.isEmpty)
+        let names = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        XCTAssertTrue(names.contains { $0.hasPrefix("library.json.corrupt-") })
+        XCTAssertFalse(names.contains("library.json"))
+    }
+
+    func testDecodeMissingGainDefaultsToOne() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let json = #"[{"id":"00000000-0000-0000-0000-000000000001","name":"x","fileName":"x.wav"}]"#
+        try Data(json.utf8).write(to: root.appendingPathComponent("library.json"))
+        let store = try SoundStore(rootURL: root)
+        XCTAssertEqual(store.sounds.count, 1)
+        XCTAssertEqual(store.sounds[0].gain, 1.0)
+        XCTAssertNil(store.sounds[0].trimStart)
+    }
 }
