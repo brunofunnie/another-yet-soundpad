@@ -50,17 +50,17 @@ final class MixerEngine: ObservableObject, SoundOutput {
     }
 
     /// Binds engine input AND output to a single private aggregate device
-    /// fusing `input` (mic) and `blackHole`. AVAudioEngine on macOS delivers
+    /// fusing `input` (mic) and `virtualMic`. AVAudioEngine on macOS delivers
     /// zero IO cycles when inputNode and outputNode are bound to two
     /// different physical devices, so both sides must share one device.
-    func start(input: AudioDevice, blackHole: AudioDevice) throws {
+    func start(input: AudioDevice, virtualMic: AudioDevice) throws {
         engine.stop()
         micGain.removeTap(onBus: 0)
         if let aggregateID {
             AggregateDevice.destroy(aggregateID)
             self.aggregateID = nil
         }
-        guard let newAggregateID = AggregateDevice.create(micUID: input.uid, blackHoleUID: blackHole.uid) else {
+        guard let newAggregateID = AggregateDevice.create(micUID: input.uid, blackHoleUID: virtualMic.uid) else {
             throw AudioEngineError.aggregateCreationFailed
         }
         aggregateID = newAggregateID
@@ -79,7 +79,7 @@ final class MixerEngine: ObservableObject, SoundOutput {
         engine.prepare()
         try engine.start()
         isRunning = true
-        Log.audio.info("MixerEngine started: aggregateID=\(newAggregateID, privacy: .public) inputDevice=\(input.id, privacy: .public) outputDevice=\(blackHole.id, privacy: .public) sampleRate=\(micFormat.sampleRate, privacy: .public) channels=\(micFormat.channelCount, privacy: .public) micGain=\(self.micGain.outputVolume, privacy: .public)")
+        Log.audio.info("MixerEngine started: aggregateID=\(newAggregateID, privacy: .public) inputDevice=\(input.id, privacy: .public) outputDevice=\(virtualMic.id, privacy: .public) sampleRate=\(micFormat.sampleRate, privacy: .public) channels=\(micFormat.channelCount, privacy: .public) micGain=\(self.micGain.outputVolume, privacy: .public)")
         installMicLevelTap()
     }
 

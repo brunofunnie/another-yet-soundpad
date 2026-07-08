@@ -5,7 +5,7 @@ struct StatusBanner: View {
     @EnvironmentObject var appState: AppState
 
     var body: some View {
-        if appState.deviceManager.blackHole == nil {
+        if appState.selection.virtualMic == nil {
             banner(
                 icon: "exclamationmark.triangle.fill",
                 text: "BlackHole is not installed — other apps can't hear your soundboard yet.",

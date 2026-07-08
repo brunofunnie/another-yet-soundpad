@@ -77,7 +77,7 @@ final class AppState: ObservableObject {
     /// Each engine start gets one automatic retry before surfacing the error.
     func restartAudio() {
         selection = resolveSelection()
-        Log.audio.info("restartAudio: input=\(self.describe(self.selection.input), privacy: .public) monitor=\(self.describe(self.selection.monitorOutput), privacy: .public) blackHole=\(self.describe(self.selection.blackHole), privacy: .public) micPermissionResolved=\(self.micPermissionResolved, privacy: .public) micPermissionDenied=\(self.micPermissionDenied, privacy: .public)")
+        Log.audio.info("restartAudio: input=\(self.describe(self.selection.input), privacy: .public) monitor=\(self.describe(self.selection.monitorOutput), privacy: .public) virtualMic=\(self.describe(self.selection.virtualMic), privacy: .public) micPermissionResolved=\(self.micPermissionResolved, privacy: .public) micPermissionDenied=\(self.micPermissionDenied, privacy: .public)")
         let defaults = UserDefaults.standard
 
         if let monitor = selection.monitorOutput {
@@ -88,9 +88,9 @@ final class AppState: ObservableObject {
             monitorEngine.stopEngine()
         }
 
-        if micPermissionResolved, !micPermissionDenied, let input = selection.input, let blackHole = selection.blackHole {
+        if micPermissionResolved, !micPermissionDenied, let input = selection.input, let virtualMic = selection.virtualMic {
             mixerEngine.setMicVolume(Float(defaults.object(forKey: "micVolume") as? Double ?? 1.0))
-            startWithRetry("Virtual mic") { try self.mixerEngine.start(input: input, blackHole: blackHole) }
+            startWithRetry("Virtual mic") { try self.mixerEngine.start(input: input, virtualMic: virtualMic) }
         } else {
             mixerEngine.stopEngine()
         }
@@ -130,6 +130,7 @@ final class AppState: ObservableObject {
             devices: deviceManager.devices,
             preferredInputUID: defaults.string(forKey: "inputDeviceUID"),
             preferredMonitorUID: defaults.string(forKey: "monitorDeviceUID"),
+            preferredVirtualMicUID: defaults.string(forKey: "virtualMicUID"),
             defaultInputID: AudioDeviceManager.defaultInputID(),
             defaultOutputID: AudioDeviceManager.defaultOutputID())
     }

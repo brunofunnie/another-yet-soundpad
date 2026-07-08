@@ -4,6 +4,7 @@ struct SettingsView: View {
     @EnvironmentObject var appState: AppState
     @AppStorage("inputDeviceUID") private var inputUID: String = ""
     @AppStorage("monitorDeviceUID") private var monitorUID: String = ""
+    @AppStorage("virtualMicUID") private var virtualMicUID: String = ""
     @AppStorage("micVolume") private var micVolume: Double = 1.0
     @AppStorage("monitorVolume") private var monitorVolume: Double = 1.0
     @AppStorage("monitorMuted") private var monitorMuted: Bool = false
@@ -13,7 +14,7 @@ struct SettingsView: View {
             Section("Microphone") {
                 Picker("Input device", selection: $inputUID) {
                     Text("System default").tag("")
-                    ForEach(appState.deviceManager.inputDevices) { device in
+                    ForEach(appState.deviceManager.inputDevices.filter { $0.uid != appState.selection.virtualMic?.uid }) { device in
                         Text(device.name).tag(device.uid)
                     }
                 }
@@ -22,7 +23,7 @@ struct SettingsView: View {
             Section("Monitoring (what you hear)") {
                 Picker("Output device", selection: $monitorUID) {
                     Text("System default").tag("")
-                    ForEach(appState.deviceManager.outputDevices) { device in
+                    ForEach(appState.deviceManager.outputDevices.filter { $0.uid != appState.selection.virtualMic?.uid }) { device in
                         Text(device.name).tag(device.uid)
                     }
                 }
@@ -30,8 +31,14 @@ struct SettingsView: View {
                 Toggle("Mute monitoring", isOn: $monitorMuted)
             }
             Section("Virtual microphone") {
-                if let blackHole = appState.deviceManager.blackHole {
-                    Label("\(blackHole.name) detected — select it as the microphone in Discord/Zoom.",
+                Picker("Virtual mic device", selection: $virtualMicUID) {
+                    Text("Automatic (BlackHole)").tag("")
+                    ForEach(appState.deviceManager.virtualMicCandidates) { device in
+                        Text(device.name).tag(device.uid)
+                    }
+                }
+                if let virtualMic = appState.selection.virtualMic {
+                    Label("\(virtualMic.name) detected — select it as the microphone in Discord/Zoom.",
                           systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)
                 } else {
@@ -50,6 +57,7 @@ struct SettingsView: View {
         .frame(width: 420)
         .onChange(of: inputUID) { appState.restartAudio() }
         .onChange(of: monitorUID) { appState.restartAudio() }
+        .onChange(of: virtualMicUID) { appState.restartAudio() }
         .onChange(of: micVolume) { appState.mixerEngine.setMicVolume(Float(micVolume)) }
         .onChange(of: monitorVolume) { appState.monitorEngine.setVolume(Float(monitorVolume)) }
         .onChange(of: monitorMuted) { appState.monitorEngine.isMuted = monitorMuted }

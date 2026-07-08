@@ -11,6 +11,7 @@ final class AudioDeviceManager: ObservableObject {
     var inputDevices: [AudioDevice] { AudioDevice.inputs(from: devices) }
     var outputDevices: [AudioDevice] { AudioDevice.outputs(from: devices) }
     var blackHole: AudioDevice? { AudioDevice.blackHole(in: devices) }
+    var virtualMicCandidates: [AudioDevice] { AudioDevice.virtualMicCandidates(in: devices) }
 
     init() {
         refresh()

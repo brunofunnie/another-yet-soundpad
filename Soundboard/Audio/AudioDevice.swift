@@ -22,4 +22,10 @@ struct AudioDevice: Identifiable, Equatable {
     static func blackHole(in devices: [AudioDevice]) -> AudioDevice? {
         devices.first { $0.isBlackHole && $0.hasOutput }
     }
+
+    /// Devices shaped like a loopback driver (writable output + readable input)
+    /// — candidates for the virtual-mic role.
+    static func virtualMicCandidates(in devices: [AudioDevice]) -> [AudioDevice] {
+        devices.filter { $0.hasInput && $0.hasOutput }
+    }
 }

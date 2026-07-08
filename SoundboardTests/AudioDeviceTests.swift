@@ -38,6 +38,16 @@ final class AudioDeviceTests: XCTestCase {
         XCTAssertNil(AudioDevice.blackHole(in: all))
     }
 
+    func testVirtualMicCandidatesIncludesOnlyInputAndOutputDevices() {
+        let all = [
+            device("MacBook Pro Microphone", input: true, output: false),
+            device("BlackHole 2ch", input: true, output: true),
+            device("Teams Audio", input: true, output: true),
+            device("External Headphones", input: false, output: true),
+        ]
+        XCTAssertEqual(AudioDevice.virtualMicCandidates(in: all).map(\.name), ["BlackHole 2ch", "Teams Audio"])
+    }
+
     func testRealEnumerationFindsAtLeastOneDevice() {
         // Every Mac has at least the built-in speaker/mic.
         XCTAssertFalse(AudioDeviceManager.allDevices().isEmpty)
