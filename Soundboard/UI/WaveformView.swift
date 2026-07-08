@@ -28,13 +28,13 @@ struct WaveformView: View {
                         let rect = CGRect(x: x, y: (size.height - barHeight) / 2,
                                           width: max(0.5, barWidth * 0.8), height: barHeight)
                         context.fill(Path(rect),
-                                     with: .color(inRegion ? .accentColor : .secondary.opacity(0.4)))
+                                     with: .color(inRegion ? Theme.accent : .secondary.opacity(0.4)))
                     }
                 }
 
                 if let playheadTime, duration > 0 {
                     Rectangle()
-                        .fill(Color.accentColor)
+                        .fill(Theme.accentDeep)
                         .frame(width: 2)
                         .frame(maxHeight: .infinity)
                         .offset(x: width * CGFloat(playheadTime / duration))
@@ -57,7 +57,7 @@ struct WaveformView: View {
 
     private func handle(at x: CGFloat) -> some View {
         RoundedRectangle(cornerRadius: 3)
-            .fill(Color.accentColor)
+            .fill(Theme.accent)
             .frame(width: handleWidth)
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle().inset(by: -8))

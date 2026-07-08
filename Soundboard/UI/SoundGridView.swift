@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct SoundGridView: View {
     @EnvironmentObject var appState: AppState
+    @AppStorage("tilesPerRow") private var tilesPerRow = 4
     @State private var trimTarget: Sound?
     @State private var hotkeyTarget: Sound?
     @State private var renameTarget: Sound?
@@ -18,7 +19,7 @@ struct SoundGridView: View {
                     description: Text("Drop audio files here or click Import."))
                     .padding(.top, 80)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: max(2, min(8, tilesPerRow))), spacing: 12) {
                     ForEach(appState.store.sounds) { sound in
                         SoundTileView(
                             sound: sound,

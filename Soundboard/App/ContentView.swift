@@ -4,10 +4,14 @@ struct ContentView: View {
     @EnvironmentObject var appState: AppState
 
     var body: some View {
-        VStack(spacing: 0) {
-            StatusBanner()
-            SoundGridView()
+        ZStack {
+            VisualEffectBackground().ignoresSafeArea()
+            VStack(spacing: 0) {
+                StatusBanner()
+                SoundGridView()
+            }
         }
+        .background(WindowAccessor())
         .overlay(alignment: .bottom) {
             if let toast = appState.toast {
                 ToastView(message: toast)
@@ -15,5 +19,7 @@ struct ContentView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: appState.toast)
+        .preferredColorScheme(.dark)
+        .tint(Theme.accent)
     }
 }

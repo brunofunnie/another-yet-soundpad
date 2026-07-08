@@ -8,9 +8,13 @@ struct SettingsView: View {
     @AppStorage("micVolume") private var micVolume: Double = 1.0
     @AppStorage("monitorVolume") private var monitorVolume: Double = 1.0
     @AppStorage("monitorMuted") private var monitorMuted: Bool = false
+    @AppStorage("tilesPerRow") private var tilesPerRow = 4
 
     var body: some View {
         Form {
+            Section("Appearance") {
+                Stepper("Tiles per row: \(tilesPerRow)", value: $tilesPerRow, in: 2...8)
+            }
             Section("Microphone") {
                 Picker("Input device", selection: $inputUID) {
                     Text("System default").tag("")

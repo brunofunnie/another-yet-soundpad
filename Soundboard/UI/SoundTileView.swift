@@ -24,8 +24,11 @@ struct SoundTileView: View {
                 .frame(maxWidth: .infinity, minHeight: 90)
                 .padding(8)
                 .background(
-                    RoundedRectangle(cornerRadius: 12)
-                        .fill(isPlaying ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.12))
+                    RoundedRectangle(cornerRadius: Theme.cornerRadius)
+                        .fill(isPlaying ? AnyShapeStyle(Theme.emberGradient) : AnyShapeStyle(Theme.tileFill))
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: Theme.cornerRadius))
+                        .overlay(RoundedRectangle(cornerRadius: Theme.cornerRadius).strokeBorder(Theme.tileBorder, lineWidth: 1))
+                        .shadow(color: isPlaying ? Theme.accent.opacity(0.5) : .clear, radius: 12)
                 )
             }
             .buttonStyle(.plain)

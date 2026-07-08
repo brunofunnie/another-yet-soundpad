@@ -64,6 +64,8 @@ struct TrimEditorView: View {
         }
         .padding(20)
         .frame(width: 560)
+        .background(.ultraThinMaterial)
+        .preferredColorScheme(.dark)
         .task { await load() }
         .onDisappear {
             appState.player.stopPreview()
