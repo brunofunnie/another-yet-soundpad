@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct GroupPadView: View {
     @EnvironmentObject var appState: AppState
@@ -60,19 +61,25 @@ struct GroupPadView: View {
                              targets: sheetTargets.dismissingPopoverFirst($showPopover))
                 .environmentObject(appState)
         }
-        .dropDestination(for: String.self) { items, _ in
-            guard let raw = items.first, let soundID = UUID(uuidString: raw),
-                  appState.store.sounds.contains(where: { $0.id == soundID }) else { return false }
-            do {
-                try withAnimation(.spring(duration: 0.3)) {
-                    try appState.store.move(soundID, toGroup: group.id)
-                }
-                return true
-            } catch {
-                appState.showToast("Couldn't move sound into \(group.name).")
+        // `isTargeted: $dropTargeted` keeps driving the ember drop highlight,
+        // same as the `.dropDestination` it replaces. An in-app tile drag is
+        // resolved synchronously through `DragContext` so the move animates
+        // the instant the drop lands; the async provider load is only the
+        // fallback for external plain-text drags.
+        .onDrop(of: [.plainText], isTargeted: $dropTargeted) { providers in
+            if let soundID = DragContext.soundID {
+                DragContext.soundID = nil
+                return moveIntoGroup(soundID)
+            }
+            guard let provider = providers.first(where: { $0.canLoadObject(ofClass: String.self) }) else {
                 return false
             }
-        } isTargeted: { dropTargeted = $0 }
+            _ = provider.loadObject(ofClass: String.self) { text, _ in
+                guard let text, let soundID = UUID(uuidString: text) else { return }
+                Task { @MainActor in _ = moveIntoGroup(soundID) }
+            }
+            return true
+        }
         .contextMenu {
             Button("Rename…") { renameText = group.name; showRename = true }
             Divider()
@@ -90,6 +97,19 @@ struct GroupPadView: View {
                 if !name.isEmpty { try? appState.store.renameGroup(group.id, to: name) }
             }
             Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func moveIntoGroup(_ soundID: UUID) -> Bool {
+        guard appState.store.sounds.contains(where: { $0.id == soundID }) else { return false }
+        do {
+            try withAnimation(.spring(duration: 0.3)) {
+                try appState.store.move(soundID, toGroup: group.id)
+            }
+            return true
+        } catch {
+            appState.showToast("Couldn't move sound into \(group.name).")
+            return false
         }
     }
 }

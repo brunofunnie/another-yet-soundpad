@@ -1,6 +1,17 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// In-process drag bookkeeping so drop targets can resolve the dragged sound
+/// SYNCHRONOUSLY instead of waiting on NSItemProvider's async XPC load (which
+/// added a visible delay between the drop gesture and the animated move).
+/// Set by the tile's `.onDrag`, consumed and cleared by whichever drop target
+/// the drop lands on. When nil (drag originated outside the app), drop
+/// handlers fall back to the async provider path.
+@MainActor
+enum DragContext {
+    static var soundID: UUID?
+}
+
 struct SoundGridView: View {
     @EnvironmentObject var appState: AppState
     @AppStorage("tilesPerRow") private var tilesPerRow = 4
@@ -33,22 +44,8 @@ struct SoundGridView: View {
                     }
                     ForEach(appState.store.ungroupedSounds) { sound in
                         soundTile(sound, inGroup: false, appState: appState, targets: sheetTargets)
-                            .dropDestination(for: String.self) { items, _ in
-                                guard let raw = items.first, let droppedID = UUID(uuidString: raw),
-                                      droppedID != sound.id,
-                                      appState.store.sounds.contains(where: { $0.id == droppedID })
-                                else { return false }
-                                do {
-                                    try withAnimation(.spring(duration: 0.3)) {
-                                        try appState.store.createGroup(
-                                            name: nextGroupName(for: appState),
-                                            soundIDs: [sound.id, droppedID])
-                                    }
-                                    return true
-                                } catch {
-                                    appState.showToast("Couldn't create group.")
-                                    return false
-                                }
+                            .onDrop(of: [.plainText], isTargeted: nil) { providers in
+                                handleTileDrop(providers, onto: sound)
                             }
                     }
                 }
@@ -59,13 +56,13 @@ struct SoundGridView: View {
         }
         .frame(minWidth: 480, minHeight: 360)
         // Background drop target: accepts imported audio files (as before)
-        // AND a sound-id text drag started from a group's popover, which
-        // removes that sound from its group ("drag out to ungroup"). Tile
-        // and pad `.dropDestination(for: String.self)` handlers are nested
-        // inside this view (inside the LazyVGrid) and hit-test first for any
-        // drop point over their frame, so dropping directly on a tile/pad
-        // still creates/joins a group — this handler only fires over empty
-        // grid background, exactly like the URL-only handler it replaces.
+        // AND a sound-id drag started from a group's popover, which removes
+        // that sound from its group ("drag out to ungroup"). Tile and pad
+        // `.onDrop(of: [.plainText])` handlers are nested inside this view
+        // (inside the LazyVGrid) and hit-test first for any drop point over
+        // their frame, so dropping directly on a tile/pad still creates or
+        // joins a group — this handler only fires over empty grid
+        // background, exactly like the URL-only handler it replaces.
         .onDrop(of: [.fileURL, .plainText], isTargeted: nil) { providers in
             handleBackgroundDrop(providers)
         }
@@ -98,15 +95,55 @@ struct SoundGridView: View {
         }
     }
 
-    /// Handles the background `.onDrop`: each provider is either a Finder
-    /// file (imported, unchanged behavior) or a plain-text sound-id string
-    /// exported by a tile's `.draggable(sound.id.uuidString)` (dropped here
-    /// to ungroup it). `NSItemProvider` loading completes asynchronously on
-    /// an arbitrary queue, so every completion hops back to the main actor
-    /// before touching `appState.store`. Returns synchronously whether any
-    /// provider looked handleable, which is all SwiftUI needs to show drop
-    /// acceptance — the actual import/ungroup happens once loading finishes.
+    /// Tile→tile drop: dropping one sound onto an ungrouped tile creates a
+    /// group containing both. Resolves the dragged sound synchronously via
+    /// `DragContext` when the drag started in-app (no XPC wait, animation
+    /// starts immediately); falls back to the async provider load only for
+    /// external plain-text drags.
+    private func handleTileDrop(_ providers: [NSItemProvider], onto target: Sound) -> Bool {
+        if let droppedID = DragContext.soundID {
+            DragContext.soundID = nil
+            return createGroupByDrop(target: target, droppedID: droppedID)
+        }
+        guard let provider = providers.first(where: { $0.canLoadObject(ofClass: String.self) }) else {
+            return false
+        }
+        _ = provider.loadObject(ofClass: String.self) { text, _ in
+            guard let text, let droppedID = UUID(uuidString: text) else { return }
+            Task { @MainActor in _ = createGroupByDrop(target: target, droppedID: droppedID) }
+        }
+        return true
+    }
+
+    private func createGroupByDrop(target: Sound, droppedID: UUID) -> Bool {
+        guard droppedID != target.id,
+              appState.store.sounds.contains(where: { $0.id == droppedID }) else { return false }
+        do {
+            try withAnimation(.spring(duration: 0.3)) {
+                try appState.store.createGroup(
+                    name: nextGroupName(for: appState),
+                    soundIDs: [target.id, droppedID])
+            }
+            return true
+        } catch {
+            appState.showToast("Couldn't create group.")
+            return false
+        }
+    }
+
+    /// Handles the background `.onDrop`. An in-app tile drag is resolved
+    /// synchronously through `DragContext` (ungroup, animated immediately).
+    /// Otherwise each provider is either a Finder file (imported, unchanged
+    /// behavior) or an external plain-text sound-id string. `NSItemProvider`
+    /// loading completes asynchronously on an arbitrary queue, so those
+    /// completions hop back to the main actor before touching
+    /// `appState.store`.
     private func handleBackgroundDrop(_ providers: [NSItemProvider]) -> Bool {
+        if let soundID = DragContext.soundID {
+            DragContext.soundID = nil
+            handleUngroupDrop(soundID: soundID)
+            return true
+        }
         var handled = false
         for provider in providers {
             if provider.canLoadObject(ofClass: URL.self) {
@@ -213,7 +250,14 @@ func soundTile(_ sound: Sound, inGroup: Bool, appState: AppState, targets: Sound
         groupsProvider: { appState.store.groups },
         onNewGroup: { targets.newGroupFor = sound },
         isInGroup: inGroup)
-        .draggable(sound.id.uuidString)
+        // `.onDrag` instead of `.draggable`: records the dragged sound in
+        // DragContext so in-app drop targets can act synchronously on drop,
+        // while still exporting the id as plain text (same payload the old
+        // `.draggable(String)` produced) for robustness/external targets.
+        .onDrag {
+            DragContext.soundID = sound.id
+            return NSItemProvider(object: sound.id.uuidString as NSString)
+        }
 }
 
 /// Rename-sound alert, new-group alert, and the trim/hotkey sheets.
