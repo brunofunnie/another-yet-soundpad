@@ -63,15 +63,24 @@ struct GroupPadView: View {
         .dropDestination(for: String.self) { items, _ in
             guard let raw = items.first, let soundID = UUID(uuidString: raw),
                   appState.store.sounds.contains(where: { $0.id == soundID }) else { return false }
-            do { try appState.store.move(soundID, toGroup: group.id); return true }
-            catch { appState.showToast("Couldn't move sound into \(group.name)."); return false }
+            do {
+                try withAnimation(.spring(duration: 0.3)) {
+                    try appState.store.move(soundID, toGroup: group.id)
+                }
+                return true
+            } catch {
+                appState.showToast("Couldn't move sound into \(group.name).")
+                return false
+            }
         } isTargeted: { dropTargeted = $0 }
         .contextMenu {
             Button("Rename…") { renameText = group.name; showRename = true }
             Divider()
             Button("Delete Group", role: .destructive) {
-                do { try appState.store.deleteGroup(group.id) }
-                catch { appState.showToast("Couldn't delete group.") }
+                withAnimation(.spring(duration: 0.3)) {
+                    do { try appState.store.deleteGroup(group.id) }
+                    catch { appState.showToast("Couldn't delete group.") }
+                }
             }
         }
         .alert("Rename Group", isPresented: $showRename) {

@@ -23,6 +23,7 @@ struct GroupPopoverView: View {
                     }
                 }
                 .padding(12)
+                .animation(.spring(duration: 0.3), value: group.soundIDs)
             }
             .frame(minWidth: 340, maxWidth: 480, minHeight: 120, maxHeight: 360)
             .background(.ultraThinMaterial)

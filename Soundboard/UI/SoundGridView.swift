@@ -39,9 +39,11 @@ struct SoundGridView: View {
                                       appState.store.sounds.contains(where: { $0.id == droppedID })
                                 else { return false }
                                 do {
-                                    try appState.store.createGroup(
-                                        name: nextGroupName(for: appState),
-                                        soundIDs: [sound.id, droppedID])
+                                    try withAnimation(.spring(duration: 0.3)) {
+                                        try appState.store.createGroup(
+                                            name: nextGroupName(for: appState),
+                                            soundIDs: [sound.id, droppedID])
+                                    }
                                     return true
                                 } catch {
                                     appState.showToast("Couldn't create group.")
@@ -51,12 +53,21 @@ struct SoundGridView: View {
                     }
                 }
                 .padding(12)
+                .animation(.spring(duration: 0.3), value: appState.store.groups)
+                .animation(.spring(duration: 0.3), value: appState.store.ungroupedSounds.map(\.id))
             }
         }
         .frame(minWidth: 480, minHeight: 360)
-        .dropDestination(for: URL.self) { urls, _ in
-            importFiles(urls)
-            return true
+        // Background drop target: accepts imported audio files (as before)
+        // AND a sound-id text drag started from a group's popover, which
+        // removes that sound from its group ("drag out to ungroup"). Tile
+        // and pad `.dropDestination(for: String.self)` handlers are nested
+        // inside this view (inside the LazyVGrid) and hit-test first for any
+        // drop point over their frame, so dropping directly on a tile/pad
+        // still creates/joins a group — this handler only fires over empty
+        // grid background, exactly like the URL-only handler it replaces.
+        .onDrop(of: [.fileURL, .plainText], isTargeted: nil) { providers in
+            handleBackgroundDrop(providers)
         }
         .fileImporter(isPresented: $showImporter,
                       allowedContentTypes: [.audio],
@@ -84,6 +95,47 @@ struct SoundGridView: View {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do { try appState.store.importSound(from: url) }
             catch { appState.showToast("Couldn't import \(url.lastPathComponent).") }
+        }
+    }
+
+    /// Handles the background `.onDrop`: each provider is either a Finder
+    /// file (imported, unchanged behavior) or a plain-text sound-id string
+    /// exported by a tile's `.draggable(sound.id.uuidString)` (dropped here
+    /// to ungroup it). `NSItemProvider` loading completes asynchronously on
+    /// an arbitrary queue, so every completion hops back to the main actor
+    /// before touching `appState.store`. Returns synchronously whether any
+    /// provider looked handleable, which is all SwiftUI needs to show drop
+    /// acceptance — the actual import/ungroup happens once loading finishes.
+    private func handleBackgroundDrop(_ providers: [NSItemProvider]) -> Bool {
+        var handled = false
+        for provider in providers {
+            if provider.canLoadObject(ofClass: URL.self) {
+                handled = true
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    Task { @MainActor in importFiles([url]) }
+                }
+            } else if provider.canLoadObject(ofClass: String.self) {
+                handled = true
+                _ = provider.loadObject(ofClass: String.self) { text, _ in
+                    guard let text, let soundID = UUID(uuidString: text) else { return }
+                    Task { @MainActor in handleUngroupDrop(soundID: soundID) }
+                }
+            }
+        }
+        return handled
+    }
+
+    /// Removes a sound from its group when dragged from the group popover
+    /// onto the grid background. No-ops (returns true, does nothing) if the
+    /// id doesn't resolve to a real sound or the sound is already ungrouped.
+    private func handleUngroupDrop(soundID: UUID) {
+        guard appState.store.sounds.contains(where: { $0.id == soundID }),
+              appState.store.group(containing: soundID) != nil
+        else { return }
+        withAnimation(.spring(duration: 0.3)) {
+            do { try appState.store.move(soundID, toGroup: nil) }
+            catch { appState.showToast("Couldn't remove sound from group.") }
         }
     }
 }
@@ -153,8 +205,10 @@ func soundTile(_ sound: Sound, inGroup: Bool, appState: AppState, targets: Sound
             catch { appState.showToast("Couldn't save volume for \(sound.name).") }
         },
         onMoveToGroup: { groupID in
-            do { try appState.store.move(sound.id, toGroup: groupID) }
-            catch { appState.showToast("Couldn't move \(sound.name).") }
+            withAnimation(.spring(duration: 0.3)) {
+                do { try appState.store.move(sound.id, toGroup: groupID) }
+                catch { appState.showToast("Couldn't move \(sound.name).") }
+            }
         },
         groupsProvider: { appState.store.groups },
         onNewGroup: { targets.newGroupFor = sound },
@@ -202,8 +256,10 @@ struct SoundTileSheetsModifier: ViewModifier {
         guard let sound = targets.newGroupFor else { return }
         let trimmed = targets.newGroupName.trimmingCharacters(in: .whitespaces)
         let name = trimmed.isEmpty ? nextGroupName(for: appState) : trimmed
-        do { try appState.store.createGroup(name: name, soundIDs: [sound.id]) }
-        catch { appState.showToast("Couldn't create group.") }
+        withAnimation(.spring(duration: 0.3)) {
+            do { try appState.store.createGroup(name: name, soundIDs: [sound.id]) }
+            catch { appState.showToast("Couldn't create group.") }
+        }
         targets.newGroupFor = nil
         targets.newGroupName = ""
     }
