@@ -67,6 +67,26 @@ final class AppStateTests: XCTestCase {
         XCTAssertFalse(appState.libraryFolderMissing)
     }
 
+    /// M4: a rescan failure that ISN'T a missing library folder (e.g.
+    /// persist failing for some other reason) must surface as an explicit
+    /// failure toast, not the misleadingly successful-looking
+    /// "0 added, 0 removed". Forces the generic-catch branch via the
+    /// `legacyMigrationPending` test seam (see SoundStore) rather than
+    /// engineering a real I/O failure.
+    func testRescanLibraryGenericFailureShowsFailedToast() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AppStateTests-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let appState = try makeAppState(root: root)
+        let dropped = appState.store.libraryFolder.appendingPathComponent("dropped-\(UUID().uuidString).wav")
+        try TestAudioFile.makeSineWAV(at: dropped)
+        appState.store.legacyMigrationPending = true
+
+        appState.rescanLibrary()
+
+        XCTAssertEqual(appState.toast, "Rescan failed.")
+    }
+
     func testLibraryFolderMissingDetectedForNonexistentPath() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("AppStateTests-\(UUID().uuidString)", isDirectory: true)

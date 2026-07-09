@@ -139,7 +139,7 @@ final class AppState: ObservableObject {
         } catch SoundStoreError.libraryFolderMissing {
             showToast("Library folder missing")
         } catch {
-            showToast("Rescan: 0 added, 0 removed")
+            showToast("Rescan failed.")
         }
         refreshLibraryFolderMissing()
     }
