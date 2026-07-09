@@ -21,8 +21,8 @@ targets:
       - package: KeyboardShortcuts
     settings:
       base:
-        MARKETING_VERSION: "1.1.0"
-        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: "1.2.0"
+        CURRENT_PROJECT_VERSION: 2
         PRODUCT_BUNDLE_IDENTIFIER: com.funnietech.another-yet-soundpad
         PRODUCT_NAME: "Another Yet Soundpad"
         PRODUCT_MODULE_NAME: Soundboard
