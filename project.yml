@@ -23,6 +23,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.funnietech.soundboard
         GENERATE_INFOPLIST_FILE: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Soundboard mixes your microphone with sound clips and sends both to the virtual microphone that other apps listen to."
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.music
         CODE_SIGN_ENTITLEMENTS: Soundboard/Soundboard.entitlements
