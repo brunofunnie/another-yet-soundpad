@@ -22,7 +22,10 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.funnietech.soundboard
+        PRODUCT_NAME: "Soundboard for the masses"
+        PRODUCT_MODULE_NAME: Soundboard
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: "Soundboard for the masses"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Soundboard mixes your microphone with sound clips and sends both to the virtual microphone that other apps listen to."
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.music
@@ -38,6 +41,8 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Soundboard for the masses.app/Contents/MacOS/Soundboard for the masses"
+        BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:
   Soundboard:
     build:
