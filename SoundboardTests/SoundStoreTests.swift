@@ -146,6 +146,33 @@ final class SoundStoreTests: XCTestCase {
     /// preserve-ids coverage. Here the sound's backing file was never
     /// created, so migration drops the entry (logged) but still succeeds:
     /// the catalog is rewritten as an empty v3 library, not left untouched.
+    // MARK: - Persist guard while a migration failure is pending (I4)
+
+    /// A real mid-migration crash (killed after some files moved, before
+    /// persisting v3) isn't reproducible portably in a unit test — instead
+    /// this exercises the guard directly via the `legacyMigrationPending`
+    /// test seam (see its doc comment on SoundStore). While set, every
+    /// mutator's `persist(...)` call must fail cleanly rather than
+    /// overwrite the legacy catalog file left in place for the next
+    /// launch's migration retry.
+    func testPersistGuardBlocksWritesWhileMigrationPending() throws {
+        let store = try makeStore()
+        try FileManager.default.createDirectory(at: catalogDirectory, withIntermediateDirectories: true)
+        let legacyJSON = #"[{"id":"00000000-0000-0000-0000-000000000001","name":"old","fileName":"old.wav"}]"#
+        let catalogURL = catalogDirectory.appendingPathComponent("library.json")
+        try Data(legacyJSON.utf8).write(to: catalogURL)
+        store.legacyMigrationPending = true
+
+        XCTAssertThrowsError(try store.importSound(from: sourceWAV, toGroup: nil)) { error in
+            XCTAssertEqual(error as? SoundStoreError, .migrationPending)
+        }
+
+        let bytes = try Data(contentsOf: catalogURL)
+        XCTAssertEqual(String(data: bytes, encoding: .utf8), legacyJSON,
+                        "the legacy-shaped catalog file must stay byte-identical while migration is pending")
+        XCTAssertTrue(store.sounds.isEmpty, "guarded persist must not mutate in-memory state either")
+    }
+
     func testLegacyCatalogWithMissingSourceFileMigratesToEmptyV3() throws {
         try FileManager.default.createDirectory(at: catalogDirectory, withIntermediateDirectories: true)
         let legacyJSON = #"[{"id":"00000000-0000-0000-0000-000000000001","name":"old","fileName":"old.wav"}]"#

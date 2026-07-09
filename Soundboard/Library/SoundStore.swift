@@ -9,6 +9,11 @@ enum SoundStoreError: Error {
     /// external drive, …). Thrown by `scan()` instead of pruning — a missing
     /// folder must never wipe the catalog.
     case libraryFolderMissing
+    /// A mutator tried to persist while `legacyMigrationPending` is set
+    /// (see that property's doc comment) — writing now would clobber the
+    /// still-in-place legacy catalog file that the next launch needs to
+    /// retry migration against.
+    case migrationPending
 }
 
 /// Audio file extensions recognized by `scan()` (Global Constraints).
@@ -51,6 +56,17 @@ final class SoundStore: ObservableObject {
     private(set) var migrationDroppedSoundIDs: [UUID] = []
     var onImport: ((Sound) -> Void)?
     var onDelete: ((Sound) -> Void)?
+
+    /// Set true when `load()`'s legacy-migration attempt fails mid-persist
+    /// (crash/IO error after some files were already moved). This run
+    /// adopts an empty in-memory catalog for degraded-but-safe operation,
+    /// and the legacy catalog file is deliberately left untouched on disk
+    /// so the NEXT launch can retry migration — so while this flag is set,
+    /// `persist(...)` refuses to write (would clobber that legacy file).
+    /// Internal rather than `private`, as a deliberate test seam: a real
+    /// mid-migration crash isn't reproducible portably in a unit test, so
+    /// tests set this directly to exercise the persist guard.
+    var legacyMigrationPending = false
 
     /// Where `library.json` (catalog metadata) lives — Application Support,
     /// not user-visible.
@@ -529,6 +545,7 @@ final class SoundStore: ObservableObject {
                 // leave the legacy catalog file untouched — the next launch
                 // retries the migration.
                 Log.persistence.error("migration failed; legacy catalog left in place for retry next launch: \(error.localizedDescription, privacy: .public)")
+                legacyMigrationPending = true
                 sounds = []
                 return
             }
@@ -685,6 +702,12 @@ final class SoundStore: ObservableObject {
     }
 
     private func persist(sounds newSounds: [Sound]) throws {
+        // See `legacyMigrationPending`'s doc comment: writing now would
+        // clobber the legacy catalog file left in place for next launch's
+        // migration retry.
+        if legacyMigrationPending {
+            throw SoundStoreError.migrationPending
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let library = LibraryV3(version: 3, sounds: newSounds)
