@@ -22,6 +22,7 @@ struct SoundGridView: View {
     @State private var newGroupFor: Sound?
     @State private var newGroupName = ""
     @State private var showImporter = false
+    @State private var searchQuery = ""
 
     private var sheetTargets: SoundTileSheetTargets {
         SoundTileSheetTargets(trimTarget: $trimTarget, hotkeyTarget: $hotkeyTarget,
@@ -29,29 +30,45 @@ struct SoundGridView: View {
                                newGroupFor: $newGroupFor, newGroupName: $newGroupName)
     }
 
+    /// Whether the trimmed search query is non-empty — the same emptiness
+    /// test `SoundFilter.filtered` uses internally to decide "not
+    /// searching", surfaced here so the view can pick which layout to show.
+    private var isSearching: Bool {
+        !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var gridColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 12), count: max(2, min(8, tilesPerRow)))
+    }
+
     var body: some View {
-        ScrollView {
-            if appState.store.groups.isEmpty && appState.store.ungroupedSounds.isEmpty {
-                ContentUnavailableView(
-                    "No sounds yet",
-                    systemImage: "waveform.badge.plus",
-                    description: Text("Drop audio files here or click Import."))
-                    .padding(.top, 80)
-            } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: max(2, min(8, tilesPerRow))), spacing: 12) {
-                    ForEach(appState.store.groups) { group in
-                        GroupPadView(group: group, sheetTargets: sheetTargets)
+        VStack(spacing: 0) {
+            searchField
+            ScrollView {
+                if isSearching {
+                    searchResults
+                } else if appState.store.groups.isEmpty && appState.store.ungroupedSounds.isEmpty {
+                    ContentUnavailableView(
+                        "No sounds yet",
+                        systemImage: "waveform.badge.plus",
+                        description: Text("Drop audio files here or click Import."))
+                        .padding(.top, 80)
+                } else {
+                    LazyVGrid(columns: gridColumns, spacing: 12) {
+                        ForEach(appState.store.groups) { group in
+                            GroupPadView(group: group, sheetTargets: sheetTargets)
+                        }
+                        ForEach(appState.store.ungroupedSounds) { sound in
+                            soundTile(sound, inGroup: false, appState: appState, targets: sheetTargets)
+                                .onDrop(of: [.plainText], isTargeted: nil) { providers in
+                                    handleTileDrop(providers, onto: sound)
+                                }
+                        }
                     }
-                    ForEach(appState.store.ungroupedSounds) { sound in
-                        soundTile(sound, inGroup: false, appState: appState, targets: sheetTargets)
-                            .onDrop(of: [.plainText], isTargeted: nil) { providers in
-                                handleTileDrop(providers, onto: sound)
-                            }
-                    }
+                    .padding(12)
+                    .animation(.spring(duration: 0.3), value: appState.store.groups)
+                    .animation(.spring(duration: 0.3), value: appState.store.ungroupedSounds.map(\.id))
                 }
-                .padding(12)
-                .animation(.spring(duration: 0.3), value: appState.store.groups)
-                .animation(.spring(duration: 0.3), value: appState.store.ungroupedSounds.map(\.id))
             }
         }
         .frame(minWidth: 480, minHeight: 360)
@@ -103,6 +120,60 @@ struct SoundGridView: View {
                 renameTarget = nil
                 newGroupFor = nil
             }
+        }
+    }
+
+    /// Ember-glass search field. Filtering is driven purely by
+    /// `searchQuery`'s @State — `isSearching`/`searchResults` react to it,
+    /// no separate submit action needed.
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("Search sounds", text: $searchQuery)
+                .textFieldStyle(.plain)
+            if !searchQuery.isEmpty {
+                Button {
+                    searchQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.tileBorder, lineWidth: 1))
+        .padding(.horizontal, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
+    }
+
+    /// While searching, group pads are hidden entirely and every sound
+    /// (grouped + ungrouped) whose name matches flattens into one grid —
+    /// user-confirmed design (see report). Tiles keep full functionality via
+    /// the shared factory (play/volume/context menu/drag); `inGroup` is
+    /// re-derived per sound so "Remove from Group" still only shows for
+    /// sounds that actually have a group.
+    @ViewBuilder
+    private var searchResults: some View {
+        let matches = SoundFilter.filtered(appState.store.sounds, query: searchQuery)
+        if matches.isEmpty {
+            Text("No sounds match")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.top, 60)
+        } else {
+            LazyVGrid(columns: gridColumns, spacing: 12) {
+                ForEach(matches) { sound in
+                    soundTile(sound, inGroup: appState.store.group(of: sound) != nil,
+                              appState: appState, targets: sheetTargets)
+                }
+            }
+            .padding(12)
+            .animation(.spring(duration: 0.3), value: matches.map(\.id))
         }
     }
 
