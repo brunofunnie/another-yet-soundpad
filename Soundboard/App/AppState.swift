@@ -65,6 +65,10 @@ final class AppState: ObservableObject {
 
         hotkeyCenter = HotkeyCenter(store: store, player: player)
         hotkeyCenter.registerAll()
+        // Entries dropped by a legacy-catalog migration (missing files) left
+        // per-id key combos behind in UserDefaults — clear them so those
+        // hotkeys don't stay claimed by sounds that no longer exist.
+        hotkeyCenter.cleanupBindings(for: store.migrationDroppedSoundIDs)
 
         // Engines stop themselves on a coreaudiod restart / device
         // reconfiguration; restartAudio() is idempotent and rebinds devices.

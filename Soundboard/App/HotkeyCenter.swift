@@ -36,4 +36,13 @@ final class HotkeyCenter {
     func unregister(_ sound: Sound) {
         KeyboardShortcuts.reset(.sound(sound.id)) // clears the persisted combo
     }
+
+    /// Clears the persisted key combos for sounds that no longer exist —
+    /// e.g. entries dropped during catalog migration — so orphaned bindings
+    /// don't linger in UserDefaults (and keep firing no-op handlers) forever.
+    func cleanupBindings(for ids: [UUID]) {
+        for id in ids {
+            KeyboardShortcuts.reset(.sound(id))
+        }
+    }
 }

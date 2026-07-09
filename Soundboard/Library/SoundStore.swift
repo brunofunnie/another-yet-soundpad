@@ -39,6 +39,12 @@ private struct LegacyGroup: Codable {
 final class SoundStore: ObservableObject {
     @Published private(set) var sounds: [Sound] = []
     @Published private(set) var groups: [SoundGroup] = []
+    /// Ids of entries dropped by the last legacy-catalog migration (no
+    /// source file and nothing adoptable at the destination). Empty when no
+    /// migration ran. KeyboardShortcuts persists key combos per-id in
+    /// UserDefaults, so AppState uses this to clear bindings that would
+    /// otherwise be orphaned forever.
+    private(set) var migrationDroppedSoundIDs: [UUID] = []
     var onImport: ((Sound) -> Void)?
     var onDelete: ((Sound) -> Void)?
 
@@ -408,18 +414,20 @@ final class SoundStore: ObservableObject {
 
     /// Sanitizes a v2 group name so it always passes `validateGroupName`:
     /// "/" and ":" (folder-name-hostile — see `validateGroupName`) become
-    /// "-", surrounding whitespace is trimmed, leading "."s are stripped
-    /// (would otherwise land inside a hidden folder `refreshGroups()`
-    /// skips), and an empty result falls back to "Group".
+    /// "-", then leading dots and surrounding whitespace are stripped
+    /// INTERLEAVED until stable — a single trim-then-dot-strip pass would
+    /// turn ". .Foo" into ".Foo", a hidden folder `refreshGroups()` skips.
+    /// An empty result falls back to "Group".
     private func sanitizeGroupName(_ name: String) -> String {
         var sanitized = name
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        while sanitized.hasPrefix(".") {
-            sanitized.removeFirst()
+        while true {
+            let trimmed = sanitized.trimmingCharacters(in: .whitespacesAndNewlines)
+            let dotless = String(trimmed.drop(while: { $0 == "." }))
+            if dotless == sanitized { break }
+            sanitized = dotless
         }
-        sanitized = sanitized.trimmingCharacters(in: .whitespacesAndNewlines)
         return sanitized.isEmpty ? "Group" : sanitized
     }
 
@@ -492,8 +500,19 @@ final class SoundStore: ObservableObject {
         // `false` when the structurally-legacy JSON doesn't actually decode
         // as either shape (i.e. it's corrupt), in which case we fall through
         // to the quarantine path below like any other unreadable catalog.
-        if isLegacyCatalog(data), (try migrateLegacyCatalog(data)) {
-            return
+        if isLegacyCatalog(data) {
+            do {
+                if try migrateLegacyCatalog(data) { return }
+            } catch {
+                // Migration failed mid-persist (already-moved files were
+                // reversed best-effort). Rethrowing would crash-loop the app
+                // via AppState's fatalError, so adopt empty for THIS run and
+                // leave the legacy catalog file untouched — the next launch
+                // retries the migration.
+                Log.persistence.error("migration failed; legacy catalog left in place for retry next launch: \(error.localizedDescription, privacy: .public)")
+                sounds = []
+                return
+            }
         }
         // Corrupt/incompatible catalog: quarantine it and start fresh rather
         // than bricking launch with a fatalError upstream.
@@ -508,7 +527,10 @@ final class SoundStore: ObservableObject {
     /// sanitized `groupName/` subfolder when the sound's id appears in a
     /// group's `soundIDs` (v1 has no groups, so everything lands at root).
     /// Collisions get the store's usual `-2`, `-3`… suffix. A missing source
-    /// file drops that entry (logged) without failing the whole migration.
+    /// file first probes the intended destination for an adoptable file
+    /// (crash-resume after a killed prior run); only if that's also absent
+    /// is the entry dropped (logged, id recorded in
+    /// `migrationDroppedSoundIDs`) without failing the whole migration.
     /// On success: persists v3 and removes the old `Sounds/` dir if it's now
     /// empty. Returns `false` (no mutation, nothing persisted) when the data
     /// doesn't actually decode as v2 or v1 despite looking legacy-shaped —
@@ -542,23 +564,44 @@ final class SoundStore: ObservableObject {
 
         var migratedSounds: [Sound] = []
         var movedFiles: [(from: URL, to: URL)] = []
+        var droppedIDs: [UUID] = []
         for legacySound in legacySounds {
             // `relativePath` here is the bare legacy filename — see the
             // `LibraryV2` doc comment above.
             let sourceFileName = legacySound.relativePath
             let sourceURL = oldSoundsDir.appendingPathComponent(sourceFileName)
+            let groupName = groupNameForSoundID[legacySound.id]
+
             guard fm.fileExists(atPath: sourceURL.path) else {
-                Log.persistence.error("migration: dropping sound id=\(legacySound.id, privacy: .public) — source file missing: \(sourceFileName, privacy: .public)")
+                // Crash-resume: a previous migration run may have MOVED this
+                // file to its destination and been killed before persisting
+                // v3 — the source is gone but the file (and its metadata's
+                // validity) isn't. Adopt a file already sitting at the
+                // intended destination instead of dropping the entry.
+                // Residual edge: a prior run that had to collision-suffix
+                // the destination name won't be re-matched here (only the
+                // unsuffixed name is probed) — that entry is still dropped;
+                // acceptable for a one-time migration, and logged below.
+                let adoptedRelativePath = groupName.map { "\($0)/\(sourceFileName)" } ?? sourceFileName
+                if fm.fileExists(atPath: libraryFolder.appendingPathComponent(adoptedRelativePath).path) {
+                    var migrated = legacySound
+                    migrated.relativePath = adoptedRelativePath
+                    migratedSounds.append(migrated)
+                    Log.persistence.info("migration: adopted already-moved file for id=\(legacySound.id, privacy: .public) at \(adoptedRelativePath, privacy: .public)")
+                } else {
+                    Log.persistence.error("migration: dropping sound id=\(legacySound.id, privacy: .public) — source file missing: \(sourceFileName, privacy: .public) (no adoptable file at destination; a collision-suffixed prior move would not be re-matched)")
+                    droppedIDs.append(legacySound.id)
+                }
                 continue
             }
 
-            let groupName = groupNameForSoundID[legacySound.id]
             let destinationDirectory = groupName.map { libraryFolder.appendingPathComponent($0, isDirectory: true) } ?? libraryFolder
             if let groupName {
                 do {
                     try fm.createDirectory(at: destinationDirectory, withIntermediateDirectories: true)
                 } catch {
                     Log.persistence.error("migration: dropping sound id=\(legacySound.id, privacy: .public) — could not create group folder \(groupName, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    droppedIDs.append(legacySound.id)
                     continue
                 }
             }
@@ -571,6 +614,7 @@ final class SoundStore: ObservableObject {
                 try fm.moveItem(at: sourceURL, to: destinationURL)
             } catch {
                 Log.persistence.error("migration: dropping sound id=\(legacySound.id, privacy: .public) — move failed: \(error.localizedDescription, privacy: .public)")
+                droppedIDs.append(legacySound.id)
                 continue
             }
             movedFiles.append((from: sourceURL, to: destinationURL))
@@ -590,6 +634,9 @@ final class SoundStore: ObservableObject {
             }
             throw error
         }
+        // Only after a successful persist: drops from a failed (reversed)
+        // migration attempt aren't real drops — the next launch retries.
+        migrationDroppedSoundIDs = droppedIDs
 
         if let remaining = try? fm.contentsOfDirectory(atPath: oldSoundsDir.path), remaining.isEmpty {
             try? fm.removeItem(at: oldSoundsDir)

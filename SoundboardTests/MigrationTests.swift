@@ -84,6 +84,58 @@ final class MigrationTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: oldSoundsDir.path),
                         "old Sounds/ dir must be removed once emptied by migration")
         XCTAssertEqual(store.groups.map(\.name), ["Weird-Group-Name"])
+        XCTAssertEqual(store.migrationDroppedSoundIDs, [missingID],
+                        "dropped ids must be exposed so orphaned hotkey bindings can be cleaned up")
+    }
+
+    /// Crash-resume: if a previous migration run was killed after moving
+    /// some files but before persisting, a re-run sees those sources as
+    /// missing. It must ADOPT a file already sitting at the intended
+    /// destination instead of dropping the entry (and its metadata) forever.
+    func testMigrationAdoptsFilesAlreadyMovedToDestination() throws {
+        let stingsDir = libraryFolder.appendingPathComponent("Stings", isDirectory: true)
+        try FileManager.default.createDirectory(at: stingsDir, withIntermediateDirectories: true)
+        try TestAudioFile.makeSineWAV(at: stingsDir.appendingPathComponent("boom.wav"))
+        try TestAudioFile.makeSineWAV(at: libraryFolder.appendingPathComponent("solo.wav"))
+        // Old Sounds/ dir exists but is EMPTY — as if a prior run moved
+        // everything out and was killed before persisting v3.
+        try writeCatalog(v2JSON(groupName: "Stings"))
+
+        let store = try makeStore()
+
+        let grouped = store.sounds.first { $0.id == groupedID }
+        XCTAssertEqual(grouped?.relativePath, "Stings/boom.wav",
+                        "already-moved grouped file must be adopted at its destination, not dropped")
+        XCTAssertEqual(grouped?.trimStart, 0.1, "adoption must preserve metadata")
+        XCTAssertEqual(grouped?.gain ?? 0, 0.8, accuracy: 0.0001)
+        let ungrouped = store.sounds.first { $0.id == ungroupedID }
+        XCTAssertEqual(ungrouped?.relativePath, "solo.wav",
+                        "already-moved root file must be adopted at its destination")
+        XCTAssertEqual(store.migrationDroppedSoundIDs, [missingID],
+                        "ghost has neither source nor destination file — still dropped")
+    }
+
+    // MARK: - Group name sanitize edge cases
+
+    func testSanitizeStripsInterleavedDotsAndWhitespace() throws {
+        try TestAudioFile.makeSineWAV(at: oldSoundsDir.appendingPathComponent("boom.wav"))
+        try TestAudioFile.makeSineWAV(at: oldSoundsDir.appendingPathComponent("solo.wav"))
+        try writeCatalog(v2JSON(groupName: ". .Foo"))
+
+        let store = try makeStore()
+
+        XCTAssertEqual(store.sounds.first { $0.id == groupedID }?.relativePath, "Foo/boom.wav",
+                        "dot-strip and whitespace-trim must interleave until stable — \".Foo\" would be a hidden folder")
+    }
+
+    func testSanitizeAllDotsFallsBackToGroup() throws {
+        try TestAudioFile.makeSineWAV(at: oldSoundsDir.appendingPathComponent("boom.wav"))
+        try TestAudioFile.makeSineWAV(at: oldSoundsDir.appendingPathComponent("solo.wav"))
+        try writeCatalog(v2JSON(groupName: "..."))
+
+        let store = try makeStore()
+
+        XCTAssertEqual(store.sounds.first { $0.id == groupedID }?.relativePath, "Group/boom.wav")
     }
 
     func testV2MigrationPersistsV3CatalogSurvivingReload() throws {
