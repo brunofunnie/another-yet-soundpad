@@ -1,4 +1,4 @@
-# Soundboard for the Masses
+# Another Yet Soundpad
 
 A macOS soundboard that other apps can hear. Your voice and your sound clips
 are mixed together and sent into a virtual microphone — pick "BlackHole 2ch"
