@@ -26,8 +26,7 @@ struct SettingsView: View {
                     Button("Choose…") { showFolderImporter = true }
                     Button("Rescan") { appState.rescanLibrary() }
                     Spacer()
-                    // "Show onboarding" replay button lands in Task 5, once
-                    // OnboardingView exists.
+                    Button("Show Onboarding") { appState.showOnboarding = true }
                 }
             }
             Section("Microphone") {

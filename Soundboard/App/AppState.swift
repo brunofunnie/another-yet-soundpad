@@ -13,6 +13,10 @@ final class AppState: ObservableObject {
 
     @Published var toast: String?
     @Published var micPermissionDenied = false
+    /// Flips true to (re)present the onboarding sheet on demand — set by
+    /// Settings' "Show Onboarding" replay button; ContentView observes it
+    /// and resets it back to false once the sheet is dismissed.
+    @Published var showOnboarding = false
     @Published private(set) var selection = AudioSelection()
     @Published private(set) var libraryFolderMissing = false
 
