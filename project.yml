@@ -21,7 +21,7 @@ targets:
       - package: KeyboardShortcuts
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.funnietech.soundboard
+        PRODUCT_BUNDLE_IDENTIFIER: com.funnietech.another-yet-soundpad
         PRODUCT_NAME: "Another Yet Soundpad"
         PRODUCT_MODULE_NAME: Soundboard
         GENERATE_INFOPLIST_FILE: YES
