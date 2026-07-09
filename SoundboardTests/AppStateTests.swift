@@ -41,4 +41,50 @@ final class AppStateTests: XCTestCase {
         wait(for: [updated], timeout: 2.0)
         _ = cancellable
     }
+
+    func testRescanLibraryReportsAddedAndPrunedCounts() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AppStateTests-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let appState = AppState(storeRoot: root)
+
+        let dropped = appState.store.libraryFolder.appendingPathComponent("dropped-\(UUID().uuidString).wav")
+        try TestAudioFile.makeSineWAV(at: dropped)
+
+        appState.rescanLibrary()
+
+        XCTAssertEqual(appState.toast, "Rescan: 1 added, 0 removed")
+        XCTAssertFalse(appState.libraryFolderMissing)
+    }
+
+    func testLibraryFolderMissingDetectedForNonexistentPath() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AppStateTests-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let appState = AppState(storeRoot: root)
+        XCTAssertFalse(appState.libraryFolderMissing, "folder exists right after construction")
+
+        try FileManager.default.removeItem(at: appState.store.libraryFolder)
+        appState.rescanLibrary()
+
+        XCTAssertTrue(appState.libraryFolderMissing)
+    }
+
+    func testCreateMissingLibraryFolderRecreatesAndClearsFlag() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AppStateTests-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let appState = AppState(storeRoot: root)
+        let libraryFolder = appState.store.libraryFolder
+        try FileManager.default.removeItem(at: libraryFolder)
+        appState.rescanLibrary()
+        XCTAssertTrue(appState.libraryFolderMissing)
+
+        appState.createMissingLibraryFolder()
+
+        XCTAssertFalse(appState.libraryFolderMissing)
+        var isDirectory: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: libraryFolder.path, isDirectory: &isDirectory)
+        XCTAssertTrue(exists && isDirectory.boolValue)
+    }
 }

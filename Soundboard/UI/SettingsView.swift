@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @EnvironmentObject var appState: AppState
@@ -9,11 +10,25 @@ struct SettingsView: View {
     @AppStorage("monitorVolume") private var monitorVolume: Double = 1.0
     @AppStorage("monitorMuted") private var monitorMuted: Bool = false
     @AppStorage("tilesPerRow") private var tilesPerRow = 4
+    @State private var showFolderImporter = false
 
     var body: some View {
         Form {
             Section("Appearance") {
                 Stepper("Tiles per row: \(tilesPerRow)", value: $tilesPerRow, in: 2...8)
+            }
+            Section("Library") {
+                Text(appState.store.libraryFolder.path)
+                    .font(.callout)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                HStack {
+                    Button("Choose…") { showFolderImporter = true }
+                    Button("Rescan") { appState.rescanLibrary() }
+                    Spacer()
+                    // "Show onboarding" replay button lands in Task 5, once
+                    // OnboardingView exists.
+                }
             }
             Section("Microphone") {
                 Picker("Input device", selection: $inputUID) {
@@ -58,9 +73,13 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        // Tall enough that all four sections fit without inner scrolling,
+        // Tall enough that all five sections fit without inner scrolling,
         // even with the BlackHole install-guidance rows expanded.
-        .frame(width: 440, height: 640)
+        .frame(width: 440, height: 700)
+        .fileImporter(isPresented: $showFolderImporter,
+                      allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result { appState.setLibraryFolder(url) }
+        }
         .onChange(of: inputUID) { appState.restartAudio() }
         .onChange(of: monitorUID) { appState.restartAudio() }
         .onChange(of: virtualMicUID) { appState.restartAudio() }

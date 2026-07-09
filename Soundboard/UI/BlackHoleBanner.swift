@@ -1,11 +1,28 @@
 import SwiftUI
 
-/// Persistent banner shown when the virtual-mic path can't work yet.
+/// Persistent banner shown when something needs the user's attention.
+/// Precedence (highest first, only one shown at a time): a missing library
+/// folder beats the BlackHole-not-installed banner, which beats the
+/// mic-permission-denied banner — no sounds can be found or played at all
+/// until the folder problem is resolved, so it wins.
 struct StatusBanner: View {
     @EnvironmentObject var appState: AppState
 
     var body: some View {
-        if appState.selection.virtualMic == nil {
+        if appState.libraryFolderMissing {
+            banner(
+                icon: "folder.badge.questionmark",
+                text: "Library folder missing: \(appState.store.libraryFolder.path)",
+                tint: .red
+            ) {
+                Button("Create") { appState.createMissingLibraryFolder() }
+                // Simplest working path to the folder picker: SettingsLink
+                // opens the Settings scene, whose new "Library" section
+                // hosts the "Choose…" button (Task 4 doesn't add a second,
+                // duplicate picker directly on the banner).
+                SettingsLink { Text("Choose…") }
+            }
+        } else if appState.selection.virtualMic == nil {
             banner(
                 icon: "exclamationmark.triangle.fill",
                 text: "BlackHole is not installed — other apps can't hear your soundboard yet.",

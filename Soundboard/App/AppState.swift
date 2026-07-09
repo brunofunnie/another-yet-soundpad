@@ -14,19 +14,29 @@ final class AppState: ObservableObject {
     @Published var toast: String?
     @Published var micPermissionDenied = false
     @Published private(set) var selection = AudioSelection()
+    @Published private(set) var libraryFolderMissing = false
 
     private var cancellables: Set<AnyCancellable> = []
     private var toastDismissTask: Task<Void, Never>?
     private var micPermissionResolved = false
+    /// True only for production instances (no `storeRoot` injected). Gates
+    /// every write to `libraryFolderPath` in real UserDefaults so
+    /// storeRoot-injected test instances stay fully hermetic even when they
+    /// call `setLibraryFolder`/`createMissingLibraryFolder` — those must
+    /// never leak a temp-dir path into the developer's real defaults.
+    private let persistsLibraryFolderPath: Bool
 
     /// `storeRoot` is a test-only injection point: when provided, catalog
     /// metadata lands directly in it and its library folder lives in a
     /// `Library` subdirectory (both inside the caller's temp dir, so tests
-    /// stay hermetic). Production uses the real catalog/library defaults.
+    /// stay hermetic) — the persisted `libraryFolderPath` default is bypassed
+    /// entirely so tests never touch real UserDefaults. Production resolves
+    /// (and, on first run, persists) the library folder from that default.
     init(storeRoot: URL? = nil) {
         let catalogDirectory = storeRoot ?? SoundStore.defaultCatalogDirectory()
         let libraryFolder = storeRoot?.appendingPathComponent("Library", isDirectory: true)
-            ?? SoundStore.defaultLibraryFolder()
+            ?? Self.resolvePersistedLibraryFolder()
+        persistsLibraryFolderPath = storeRoot == nil
         do {
             store = try SoundStore(catalogDirectory: catalogDirectory, libraryFolder: libraryFolder)
         } catch {
@@ -70,10 +80,63 @@ final class AppState: ObservableObject {
         // hotkeys don't stay claimed by sounds that no longer exist.
         hotkeyCenter.cleanupBindings(for: store.migrationDroppedSoundIDs)
 
+        // Launch scan: picks up files added/removed on disk (Finder, sync,
+        // another machine) since the last run. Runs AFTER registerAll() so
+        // any sound discovered here fires onImport -> HotkeyCenter.register —
+        // that hook is wired in HotkeyCenter's init above (before
+        // registerAll() even runs), so it's already live by the time this
+        // scan fires; the ordering just determines whether registerAll()'s
+        // initial sweep sees these sounds or the scan's onImport callback
+        // registers them individually right after.
+        try? store.scan()
+        refreshLibraryFolderMissing()
+
         // Engines stop themselves on a coreaudiod restart / device
         // reconfiguration; restartAudio() is idempotent and rebinds devices.
         mixerEngine.onConfigurationChange = { [weak self] in self?.restartAudio() }
         monitorEngine.onConfigurationChange = { [weak self] in self?.restartAudio() }
+    }
+
+    private static func resolvePersistedLibraryFolder() -> URL {
+        let defaults = UserDefaults.standard
+        if let saved = defaults.string(forKey: "libraryFolderPath"), !saved.isEmpty {
+            return URL(fileURLWithPath: saved, isDirectory: true)
+        }
+        let resolved = SoundStore.defaultLibraryFolder()
+        defaults.set(resolved.path, forKey: "libraryFolderPath")
+        return resolved
+    }
+
+    /// Rescans the library folder for on-disk changes (Finder-side adds or
+    /// removals) and surfaces the result as a toast. Also used by the
+    /// "Rescan" Settings button.
+    func rescanLibrary() {
+        let result = try? store.scan()
+        showToast("Rescan: \(result?.added ?? 0) added, \(result?.pruned ?? 0) removed")
+        refreshLibraryFolderMissing()
+    }
+
+    /// Re-points the library folder (Settings "Choose…"), persists the new
+    /// path, and refreshes the missing-folder banner state.
+    func setLibraryFolder(_ url: URL) {
+        store.setLibraryFolder(url)
+        if persistsLibraryFolderPath {
+            UserDefaults.standard.set(url.path, forKey: "libraryFolderPath")
+        }
+        refreshLibraryFolderMissing()
+        showToast("Library folder set to \(url.lastPathComponent)")
+    }
+
+    /// StatusBanner's "Create" action: re-creates the currently configured
+    /// (but missing) folder in place and rescans it.
+    func createMissingLibraryFolder() {
+        setLibraryFolder(store.libraryFolder)
+    }
+
+    private func refreshLibraryFolderMissing() {
+        var isDirectory: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: store.libraryFolder.path, isDirectory: &isDirectory)
+        libraryFolderMissing = !exists || !isDirectory.boolValue
     }
 
     func startAudio() async {
