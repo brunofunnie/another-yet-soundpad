@@ -115,12 +115,23 @@ struct SoundGridView: View {
     /// `DragContext` when the drag started in-app (no XPC wait, animation
     /// starts immediately); falls back to the async provider load only for
     /// external plain-text drags.
+    ///
+    /// `DragContext.soundID` can go stale: it's set by `.onDrag` and only
+    /// cleared by whichever drop target consumes it, so a drag that never
+    /// lands on a recognized target leaves it set. A LATER, unrelated
+    /// Finder file drop landing here must not be misread as that stale
+    /// in-app drag — a provider carrying `.fileURL` is unambiguous proof
+    /// this drop is a real file drop, so it takes priority and clears the
+    /// stale context instead of trusting it.
     private func handleTileDrop(_ providers: [NSItemProvider], onto target: Sound) -> Bool {
-        if let droppedID = DragContext.soundID {
+        let isFileDrop = providers.contains(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) })
+        if isFileDrop {
+            DragContext.soundID = nil
+        } else if let droppedID = DragContext.soundID {
             DragContext.soundID = nil
             return createGroupByDrop(target: target, droppedID: droppedID)
         }
-        guard let provider = providers.first(where: { $0.canLoadObject(ofClass: String.self) }) else {
+        guard !isFileDrop, let provider = providers.first(where: { $0.canLoadObject(ofClass: String.self) }) else {
             return false
         }
         _ = provider.loadObject(ofClass: String.self) { text, _ in
@@ -161,8 +172,16 @@ struct SoundGridView: View {
     /// loading completes asynchronously on an arbitrary queue, so those
     /// completions hop back to the main actor before touching
     /// `appState.store`.
+    ///
+    /// `DragContext.soundID` can be stale (see `handleTileDrop`'s doc
+    /// comment) — a provider carrying `.fileURL` proves this drop is a
+    /// genuine Finder file drop, so that takes priority over trusting a
+    /// leftover in-app id.
     private func handleBackgroundDrop(_ providers: [NSItemProvider]) -> Bool {
-        if let soundID = DragContext.soundID {
+        let isFileDrop = providers.contains(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) })
+        if isFileDrop {
+            DragContext.soundID = nil
+        } else if let soundID = DragContext.soundID {
             DragContext.soundID = nil
             handleUngroupDrop(soundID: soundID)
             return true

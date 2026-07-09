@@ -67,12 +67,22 @@ struct GroupPadView: View {
         // resolved synchronously through `DragContext` so the move animates
         // the instant the drop lands; the async provider load is only the
         // fallback for external plain-text drags.
+        //
+        // `DragContext.soundID` can be stale (set by `.onDrag`, cleared only
+        // by whichever drop target consumes it — a drag that never lands
+        // anywhere leaves it set). A provider carrying `.fileURL` proves
+        // THIS drop is a genuine Finder file drop, so it takes priority and
+        // clears the stale context instead of misreading it as an in-app
+        // sound drag.
         .onDrop(of: [.plainText], isTargeted: $dropTargeted) { providers in
-            if let soundID = DragContext.soundID {
+            let isFileDrop = providers.contains(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) })
+            if isFileDrop {
+                DragContext.soundID = nil
+            } else if let soundID = DragContext.soundID {
                 DragContext.soundID = nil
                 return moveIntoGroup(soundID)
             }
-            guard let provider = providers.first(where: { $0.canLoadObject(ofClass: String.self) }) else {
+            guard !isFileDrop, let provider = providers.first(where: { $0.canLoadObject(ofClass: String.self) }) else {
                 return false
             }
             _ = provider.loadObject(ofClass: String.self) { text, _ in
@@ -95,7 +105,9 @@ struct GroupPadView: View {
             TextField("Name", text: $renameText)
             Button("Rename") {
                 let name = renameText.trimmingCharacters(in: .whitespaces)
-                if !name.isEmpty { try? appState.store.renameGroup(group, to: name) }
+                guard !name.isEmpty else { return }
+                do { try appState.store.renameGroup(group, to: name) }
+                catch { appState.showToast("Couldn't rename group.") }
             }
             Button("Cancel", role: .cancel) {}
         }
