@@ -58,7 +58,9 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 420)
+        // Tall enough that all four sections fit without inner scrolling,
+        // even with the BlackHole install-guidance rows expanded.
+        .frame(width: 440, height: 640)
         .onChange(of: inputUID) { appState.restartAudio() }
         .onChange(of: monitorUID) { appState.restartAudio() }
         .onChange(of: virtualMicUID) { appState.restartAudio() }
