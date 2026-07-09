@@ -90,7 +90,7 @@ struct SoundGridView: View {
         for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            do { try appState.store.importSound(from: url) }
+            do { try appState.store.importSound(from: url, toGroup: nil) }
             catch { appState.showToast("Couldn't import \(url.lastPathComponent).") }
         }
     }
@@ -117,12 +117,12 @@ struct SoundGridView: View {
 
     private func createGroupByDrop(target: Sound, droppedID: UUID) -> Bool {
         guard droppedID != target.id,
-              appState.store.sounds.contains(where: { $0.id == droppedID }) else { return false }
+              let dropped = appState.store.sounds.first(where: { $0.id == droppedID }) else { return false }
         do {
             try withAnimation(.spring(duration: 0.3)) {
-                try appState.store.createGroup(
-                    name: nextGroupName(for: appState),
-                    soundIDs: [target.id, droppedID])
+                let group = try appState.store.createGroup(named: nextGroupName(for: appState))
+                try appState.store.move(target, toGroup: group)
+                try appState.store.move(dropped, toGroup: group)
             }
             return true
         } catch {
@@ -167,11 +167,11 @@ struct SoundGridView: View {
     /// onto the grid background. No-ops (returns true, does nothing) if the
     /// id doesn't resolve to a real sound or the sound is already ungrouped.
     private func handleUngroupDrop(soundID: UUID) {
-        guard appState.store.sounds.contains(where: { $0.id == soundID }),
-              appState.store.group(containing: soundID) != nil
+        guard let sound = appState.store.sounds.first(where: { $0.id == soundID }),
+              appState.store.group(of: sound) != nil
         else { return }
         withAnimation(.spring(duration: 0.3)) {
-            do { try appState.store.move(soundID, toGroup: nil) }
+            do { try appState.store.move(sound, toGroup: nil) }
             catch { appState.showToast("Couldn't remove sound from group.") }
         }
     }
@@ -241,9 +241,9 @@ func soundTile(_ sound: Sound, inGroup: Bool, appState: AppState, targets: Sound
             do { try appState.store.update(updated) }
             catch { appState.showToast("Couldn't save volume for \(sound.name).") }
         },
-        onMoveToGroup: { groupID in
+        onMoveToGroup: { group in
             withAnimation(.spring(duration: 0.3)) {
-                do { try appState.store.move(sound.id, toGroup: groupID) }
+                do { try appState.store.move(sound, toGroup: group) }
                 catch { appState.showToast("Couldn't move \(sound.name).") }
             }
         },
@@ -301,7 +301,10 @@ struct SoundTileSheetsModifier: ViewModifier {
         let trimmed = targets.newGroupName.trimmingCharacters(in: .whitespaces)
         let name = trimmed.isEmpty ? nextGroupName(for: appState) : trimmed
         withAnimation(.spring(duration: 0.3)) {
-            do { try appState.store.createGroup(name: name, soundIDs: [sound.id]) }
+            do {
+                let group = try appState.store.createGroup(named: name)
+                try appState.store.move(sound, toGroup: group)
+            }
             catch { appState.showToast("Couldn't create group.") }
         }
         targets.newGroupFor = nil

@@ -3,36 +3,50 @@ import XCTest
 
 @MainActor
 final class SoundStoreTests: XCTestCase {
-    var root: URL!
+    var catalogDirectory: URL!
+    var libraryFolder: URL!
     var sourceWAV: URL!
 
     override func setUp() async throws {
-        root = FileManager.default.temporaryDirectory
+        let base = FileManager.default.temporaryDirectory
             .appendingPathComponent("SoundStoreTests-\(UUID().uuidString)", isDirectory: true)
+        catalogDirectory = base.appendingPathComponent("Catalog", isDirectory: true)
+        libraryFolder = base.appendingPathComponent("Library", isDirectory: true)
         sourceWAV = FileManager.default.temporaryDirectory
             .appendingPathComponent("src-\(UUID().uuidString).wav")
         try TestAudioFile.makeSineWAV(at: sourceWAV)
     }
 
     override func tearDown() async throws {
-        try? FileManager.default.removeItem(at: root)
+        try? FileManager.default.removeItem(at: catalogDirectory.deletingLastPathComponent())
         try? FileManager.default.removeItem(at: sourceWAV)
     }
 
-    func testImportCopiesFileAndAppendsSound() throws {
-        let store = try SoundStore(rootURL: root)
-        let sound = try store.importSound(from: sourceWAV)
+    private func makeStore() throws -> SoundStore {
+        try SoundStore(catalogDirectory: catalogDirectory, libraryFolder: libraryFolder)
+    }
+
+    func testImportMovesFileAndAppendsSound() throws {
+        let store = try makeStore()
+        let sound = try store.importSound(from: sourceWAV, toGroup: nil)
         XCTAssertEqual(store.sounds.count, 1)
         XCTAssertTrue(FileManager.default.fileExists(atPath: store.fileURL(for: sound).path))
         XCTAssertEqual(sound.gain, 1.0)
         XCTAssertNil(sound.trimStart)
     }
 
-    func testImportDuplicateNameGetsUniqueFileName() throws {
-        let store = try SoundStore(rootURL: root)
-        let a = try store.importSound(from: sourceWAV)
-        let b = try store.importSound(from: sourceWAV)
-        XCTAssertNotEqual(a.fileName, b.fileName)
+    func testImportDuplicateNameGetsUniqueRelativePath() throws {
+        let store = try makeStore()
+        let a = try store.importSound(from: sourceWAV, toGroup: nil)
+        let secondSource = FileManager.default.temporaryDirectory
+            .appendingPathComponent("src2-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: secondSource, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: secondSource) }
+        let secondWAV = secondSource.appendingPathComponent(sourceWAV.lastPathComponent)
+        try TestAudioFile.makeSineWAV(at: secondWAV)
+
+        let b = try store.importSound(from: secondWAV, toGroup: nil)
+        XCTAssertNotEqual(a.relativePath, b.relativePath)
         XCTAssertTrue(FileManager.default.fileExists(atPath: store.fileURL(for: b).path))
     }
 
@@ -41,23 +55,23 @@ final class SoundStoreTests: XCTestCase {
             .appendingPathComponent("junk-\(UUID().uuidString).wav")
         try Data("not audio".utf8).write(to: junk)
         defer { try? FileManager.default.removeItem(at: junk) }
-        let store = try SoundStore(rootURL: root)
-        XCTAssertThrowsError(try store.importSound(from: junk))
+        let store = try makeStore()
+        XCTAssertThrowsError(try store.importSound(from: junk, toGroup: nil))
         XCTAssertEqual(store.sounds.count, 0)
     }
 
     func testPersistenceRoundTrip() throws {
         var imported: Sound!
         do {
-            let store = try SoundStore(rootURL: root)
-            imported = try store.importSound(from: sourceWAV)
+            let store = try makeStore()
+            imported = try store.importSound(from: sourceWAV, toGroup: nil)
             var edited = imported!
             edited.trimStart = 0.25
             edited.trimEnd = 0.75
             edited.name = "Air horn"
             try store.update(edited)
         }
-        let reloaded = try SoundStore(rootURL: root)
+        let reloaded = try makeStore()
         XCTAssertEqual(reloaded.sounds.count, 1)
         XCTAssertEqual(reloaded.sounds[0].name, "Air horn")
         XCTAssertEqual(reloaded.sounds[0].trimStart, 0.25)
@@ -65,8 +79,8 @@ final class SoundStoreTests: XCTestCase {
     }
 
     func testUpdateUnknownSoundThrowsSoundNotFound() throws {
-        let store = try SoundStore(rootURL: root)
-        let ghost = Sound(id: UUID(), name: "Ghost", fileName: "ghost.wav")
+        let store = try makeStore()
+        let ghost = Sound(id: UUID(), name: "Ghost", relativePath: "ghost.wav")
         XCTAssertThrowsError(try store.update(ghost)) { error in
             XCTAssertEqual(error as? SoundStoreError, .soundNotFound)
         }
@@ -74,8 +88,8 @@ final class SoundStoreTests: XCTestCase {
     }
 
     func testDeleteRemovesSoundAndFile() throws {
-        let store = try SoundStore(rootURL: root)
-        let sound = try store.importSound(from: sourceWAV)
+        let store = try makeStore()
+        let sound = try store.importSound(from: sourceWAV, toGroup: nil)
         let url = store.fileURL(for: sound)
         try store.delete(sound)
         XCTAssertTrue(store.sounds.isEmpty)
@@ -83,8 +97,8 @@ final class SoundStoreTests: XCTestCase {
     }
 
     func testDeleteFiresOnDeleteOnceAfterSuccess() throws {
-        let store = try SoundStore(rootURL: root)
-        let sound = try store.importSound(from: sourceWAV)
+        let store = try makeStore()
+        let sound = try store.importSound(from: sourceWAV, toGroup: nil)
         var deleted: [Sound] = []
         store.onDelete = { deleted.append($0) }
         try store.delete(sound)
@@ -92,31 +106,53 @@ final class SoundStoreTests: XCTestCase {
     }
 
     func testDeleteUnknownSoundDoesNotFireOnDelete() throws {
-        let store = try SoundStore(rootURL: root)
+        let store = try makeStore()
         var fired = false
         store.onDelete = { _ in fired = true }
-        let ghost = Sound(id: UUID(), name: "ghost", fileName: "ghost.wav")
+        let ghost = Sound(id: UUID(), name: "ghost", relativePath: "ghost.wav")
         try store.delete(ghost)
         XCTAssertFalse(fired)
     }
 
+    // MARK: - Decode chain: quarantine + defaults
+
     func testCorruptCatalogRecoversEmptyAndRenamesFileAside() throws {
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try Data("{definitely not json".utf8).write(to: root.appendingPathComponent("library.json"))
-        let store = try SoundStore(rootURL: root)
+        try FileManager.default.createDirectory(at: catalogDirectory, withIntermediateDirectories: true)
+        try Data("{definitely not json".utf8).write(to: catalogDirectory.appendingPathComponent("library.json"))
+        let store = try makeStore()
         XCTAssertTrue(store.sounds.isEmpty)
-        let names = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        let names = try FileManager.default.contentsOfDirectory(atPath: catalogDirectory.path)
         XCTAssertTrue(names.contains { $0.hasPrefix("library.json.corrupt-") })
         XCTAssertFalse(names.contains("library.json"))
     }
 
     func testDecodeMissingGainDefaultsToOne() throws {
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let json = #"[{"id":"00000000-0000-0000-0000-000000000001","name":"x","fileName":"x.wav"}]"#
-        try Data(json.utf8).write(to: root.appendingPathComponent("library.json"))
-        let store = try SoundStore(rootURL: root)
+        try FileManager.default.createDirectory(at: catalogDirectory, withIntermediateDirectories: true)
+        let json = #"""
+        {"version":3,"sounds":[{"id":"00000000-0000-0000-0000-000000000001","name":"x","relativePath":"x.wav"}]}
+        """#
+        try Data(json.utf8).write(to: catalogDirectory.appendingPathComponent("library.json"))
+        let store = try makeStore()
         XCTAssertEqual(store.sounds.count, 1)
         XCTAssertEqual(store.sounds[0].gain, 1.0)
         XCTAssertNil(store.sounds[0].trimStart)
+    }
+
+    /// Task 1 does NOT migrate legacy (v1/v2) catalogs — that's Task 3.
+    /// Quarantining a legacy catalog would be data loss, so `load()` instead
+    /// adopts empty and leaves the file untouched for a future migration.
+    func testLegacyCatalogLeftUntouchedPendingMigration() throws {
+        try FileManager.default.createDirectory(at: catalogDirectory, withIntermediateDirectories: true)
+        let legacyJSON = #"[{"id":"00000000-0000-0000-0000-000000000001","name":"old","fileName":"old.wav"}]"#
+        let catalogURL = catalogDirectory.appendingPathComponent("library.json")
+        try Data(legacyJSON.utf8).write(to: catalogURL)
+
+        let store = try makeStore()
+
+        XCTAssertTrue(store.sounds.isEmpty)
+        let names = try FileManager.default.contentsOfDirectory(atPath: catalogDirectory.path)
+        XCTAssertEqual(names, ["library.json"], "legacy catalog must not be quarantined or rewritten")
+        let stillLegacy = try Data(contentsOf: catalogURL)
+        XCTAssertEqual(String(data: stillLegacy, encoding: .utf8), legacyJSON)
     }
 }

@@ -30,11 +30,12 @@ final class SoundPlayerTests: XCTestCase {
     override func setUp() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("SoundPlayerTests-\(UUID().uuidString)", isDirectory: true)
-        store = try SoundStore(rootURL: root)
+        store = try SoundStore(catalogDirectory: root.appendingPathComponent("Catalog", isDirectory: true),
+                                libraryFolder: root.appendingPathComponent("Library", isDirectory: true))
         let wav = FileManager.default.temporaryDirectory
             .appendingPathComponent("sp-\(UUID().uuidString).wav")
         try TestAudioFile.makeSineWAV(at: wav, duration: 1.0) // 44100 frames
-        sound = try store.importSound(from: wav)
+        sound = try store.importSound(from: wav, toGroup: nil)
         mixer = SpyOutput()
         monitor = SpyOutput()
         player = SoundPlayer(mixerOutput: mixer, monitorOutput: monitor, store: store)
@@ -83,7 +84,7 @@ final class SoundPlayerTests: XCTestCase {
         var errors: [String] = []
         player.onError = { errors.append($0) }
         var ghost = sound!
-        ghost.fileName = "deleted.wav"
+        ghost.relativePath = "deleted.wav"
         player.trigger(ghost)
         XCTAssertEqual(errors.count, 1)
         XCTAssertTrue(mixer.played.isEmpty)

@@ -24,7 +24,8 @@ struct GroupPadView: View {
     /// drives the ember glow so a playing sound tucked inside a collapsed
     /// group is still visible from the grid.
     private var isGroupPlaying: Bool {
-        !Set(group.soundIDs).isDisjoint(with: appState.player.playingIDs)
+        let memberIDs = Set(appState.store.sounds(in: group).map(\.id))
+        return !memberIDs.isDisjoint(with: appState.player.playingIDs)
     }
 
     var body: some View {
@@ -57,7 +58,7 @@ struct GroupPadView: View {
                 .shadow(color: isGroupPlaying ? Theme.accent.opacity(0.5) : .clear, radius: 12)
         )
         .popover(isPresented: $showPopover, arrowEdge: .bottom) {
-            GroupPopoverView(groupID: group.id,
+            GroupPopoverView(groupName: group.name,
                              targets: sheetTargets.dismissingPopoverFirst($showPopover))
                 .environmentObject(appState)
         }
@@ -85,7 +86,7 @@ struct GroupPadView: View {
             Divider()
             Button("Delete Group", role: .destructive) {
                 withAnimation(.spring(duration: 0.3)) {
-                    do { try appState.store.deleteGroup(group.id) }
+                    do { try appState.store.deleteGroup(group) }
                     catch { appState.showToast("Couldn't delete group.") }
                 }
             }
@@ -94,17 +95,17 @@ struct GroupPadView: View {
             TextField("Name", text: $renameText)
             Button("Rename") {
                 let name = renameText.trimmingCharacters(in: .whitespaces)
-                if !name.isEmpty { try? appState.store.renameGroup(group.id, to: name) }
+                if !name.isEmpty { try? appState.store.renameGroup(group, to: name) }
             }
             Button("Cancel", role: .cancel) {}
         }
     }
 
     private func moveIntoGroup(_ soundID: UUID) -> Bool {
-        guard appState.store.sounds.contains(where: { $0.id == soundID }) else { return false }
+        guard let sound = appState.store.sounds.first(where: { $0.id == soundID }) else { return false }
         do {
             try withAnimation(.spring(duration: 0.3)) {
-                try appState.store.move(soundID, toGroup: group.id)
+                try appState.store.move(sound, toGroup: group)
             }
             return true
         } catch {

@@ -19,9 +19,16 @@ final class AppState: ObservableObject {
     private var toastDismissTask: Task<Void, Never>?
     private var micPermissionResolved = false
 
-    init(storeRoot: URL = SoundStore.defaultRoot()) {
+    /// `storeRoot` is a test-only injection point: when provided, catalog
+    /// metadata lands directly in it and its library folder lives in a
+    /// `Library` subdirectory (both inside the caller's temp dir, so tests
+    /// stay hermetic). Production uses the real catalog/library defaults.
+    init(storeRoot: URL? = nil) {
+        let catalogDirectory = storeRoot ?? SoundStore.defaultCatalogDirectory()
+        let libraryFolder = storeRoot?.appendingPathComponent("Library", isDirectory: true)
+            ?? SoundStore.defaultLibraryFolder()
         do {
-            store = try SoundStore(rootURL: storeRoot)
+            store = try SoundStore(catalogDirectory: catalogDirectory, libraryFolder: libraryFolder)
         } catch {
             fatalError("Cannot create library directory: \(error)")
         }

@@ -6,9 +6,15 @@ enum SoundStoreError: Error {
     case groupNotFound
 }
 
-private struct Library: Codable {
+/// Audio file extensions recognized by `scan()` (Global Constraints).
+private let audioExtensions: Set<String> = ["wav", "mp3", "m4a", "aiff", "aif", "flac", "caf"]
+
+/// Catalog v3 on-disk shape: `{ "version": 3, "sounds": [...] }`. Groups are
+/// NOT part of the catalog — they're derived from the library folder's
+/// first-level subdirectories (see `refreshGroups()`).
+private struct LibraryV3: Codable {
+    var version: Int
     var sounds: [Sound]
-    var groups: [SoundGroup]
 }
 
 @MainActor
@@ -18,47 +24,117 @@ final class SoundStore: ObservableObject {
     var onImport: ((Sound) -> Void)?
     var onDelete: ((Sound) -> Void)?
 
-    let rootURL: URL
-    var soundsDirectory: URL { rootURL.appendingPathComponent("Sounds", isDirectory: true) }
-    private var catalogURL: URL { rootURL.appendingPathComponent("library.json") }
+    /// Where `library.json` (catalog metadata) lives — Application Support,
+    /// not user-visible.
+    let catalogDirectory: URL
+    /// Where sound FILES live — user-visible, user-configurable. Groups are
+    /// real first-level subdirectories of this folder.
+    private(set) var libraryFolder: URL
+    private var catalogURL: URL { catalogDirectory.appendingPathComponent("library.json") }
 
-    init(rootURL: URL) throws {
-        self.rootURL = rootURL
-        try FileManager.default.createDirectory(at: soundsDirectory, withIntermediateDirectories: true)
+    init(catalogDirectory: URL, libraryFolder: URL) throws {
+        self.catalogDirectory = catalogDirectory
+        self.libraryFolder = libraryFolder
+        try FileManager.default.createDirectory(at: catalogDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: libraryFolder, withIntermediateDirectories: true)
         try load()
+        refreshGroups()
     }
 
-    nonisolated static func defaultRoot() -> URL {
+    nonisolated static func defaultCatalogDirectory() -> URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("SoundboardForTheMasses", isDirectory: true)
     }
 
-    func fileURL(for sound: Sound) -> URL {
-        soundsDirectory.appendingPathComponent(sound.fileName)
+    nonisolated static func defaultLibraryFolder() -> URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Music", isDirectory: true)
+            .appendingPathComponent("Soundpad", isDirectory: true)
     }
 
+    /// Re-points the library folder (e.g. Settings folder picker), creating
+    /// it if needed, then rescans so `sounds`/`groups` reflect the new
+    /// location. Best-effort: mkdir/scan failures are swallowed (mirrors the
+    /// existing Rescan-button error handling upstream).
+    func setLibraryFolder(_ url: URL) {
+        libraryFolder = url
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try? scan()
+        refreshGroups()
+    }
+
+    func fileURL(for sound: Sound) -> URL {
+        libraryFolder.appendingPathComponent(sound.relativePath)
+    }
+
+    // MARK: - Import
+
+    /// Validates the source is readable audio, then MOVES it into the
+    /// library folder (root, or `groupName/` when provided) — unless the
+    /// source is already somewhere under the library folder, in which case
+    /// it's referenced in place (no move; `relativePath` computed from its
+    /// current location). Name collisions on move get `-2`, `-3`, … suffixes.
+    /// Transaction order: file op first, then persist; on persist failure the
+    /// file op is reversed best-effort and the error rethrown.
     @discardableResult
-    func importSound(from sourceURL: URL) throws -> Sound {
+    func importSound(from sourceURL: URL, toGroup groupName: String? = nil) throws -> Sound {
         _ = try AVAudioFile(forReading: sourceURL) // validate readable audio
+
+        if isAlreadyInLibrary(sourceURL) {
+            let relativePath = relativePath(of: sourceURL)
+            let name = URL(fileURLWithPath: relativePath).deletingPathExtension().lastPathComponent
+            let sound = Sound(id: UUID(), name: name, relativePath: relativePath)
+            try persist(sounds: sounds + [sound])
+            refreshGroups()
+            onImport?(sound)
+            return sound
+        }
+
         let baseName = sourceURL.deletingPathExtension().lastPathComponent
         let ext = sourceURL.pathExtension
-        var fileName = "\(baseName).\(ext)"
-        var counter = 1
-        while FileManager.default.fileExists(atPath: soundsDirectory.appendingPathComponent(fileName).path) {
-            counter += 1
-            fileName = "\(baseName)-\(counter).\(ext)"
+        let destinationDirectory: URL
+        if let groupName {
+            destinationDirectory = libraryFolder.appendingPathComponent(groupName, isDirectory: true)
+            try FileManager.default.createDirectory(at: destinationDirectory, withIntermediateDirectories: true)
+        } else {
+            destinationDirectory = libraryFolder
         }
-        let destinationURL = soundsDirectory.appendingPathComponent(fileName)
-        try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
-        let sound = Sound(id: UUID(), name: baseName, fileName: fileName)
+        let fileName = availableFileName(base: baseName, ext: ext, in: destinationDirectory)
+        let relativePath = groupName.map { "\($0)/\(fileName)" } ?? fileName
+        let destinationURL = destinationDirectory.appendingPathComponent(fileName)
+
+        try FileManager.default.moveItem(at: sourceURL, to: destinationURL)
+        let sound = Sound(id: UUID(), name: baseName, relativePath: relativePath)
         do {
-            try persist(sounds: sounds + [sound], groups: groups)
+            try persist(sounds: sounds + [sound])
         } catch {
-            try? FileManager.default.removeItem(at: destinationURL)
+            try? FileManager.default.moveItem(at: destinationURL, to: sourceURL)
             throw error
         }
+        refreshGroups()
         onImport?(sound)
         return sound
+    }
+
+    /// Creates a new catalog entry pointing at the SAME file as `sound`
+    /// (no file operation) with independently-editable trim/gain/name/hotkey.
+    /// Display name gets the first free " 2", " 3", … suffix.
+    @discardableResult
+    func duplicate(_ sound: Sound) throws -> Sound {
+        guard sounds.contains(where: { $0.id == sound.id }) else {
+            throw SoundStoreError.soundNotFound
+        }
+        let existingNames = Set(sounds.map(\.name))
+        var counter = 2
+        var candidateName = "\(sound.name) \(counter)"
+        while existingNames.contains(candidateName) {
+            counter += 1
+            candidateName = "\(sound.name) \(counter)"
+        }
+        let newSound = Sound(id: UUID(), name: candidateName, relativePath: sound.relativePath,
+                              trimStart: sound.trimStart, trimEnd: sound.trimEnd, gain: sound.gain)
+        try persist(sounds: sounds + [newSound])
+        return newSound
     }
 
     func update(_ sound: Sound) throws {
@@ -67,111 +143,309 @@ final class SoundStore: ObservableObject {
         }
         var newSounds = sounds
         newSounds[index] = sound
-        try persist(sounds: newSounds, groups: groups)
+        try persist(sounds: newSounds)
     }
 
+    /// Removes the catalog entry. If no other entry shares its
+    /// `relativePath`, the file is moved to the Trash (best-effort; a
+    /// missing file is tolerated). Transaction order for delete is
+    /// persist-first: catalog cleanup must succeed even if the trash
+    /// operation can't (permissions, external drive unmounted, etc.).
     func delete(_ sound: Sound) throws {
         guard sounds.contains(where: { $0.id == sound.id }) else { return }
+        let isLastSharer = sounds.filter { $0.relativePath == sound.relativePath }.count == 1
         var newSounds = sounds
         newSounds.removeAll { $0.id == sound.id }
-        var newGroups = groups
-        for index in newGroups.indices {
-            newGroups[index].soundIDs.removeAll { $0 == sound.id }
+        try persist(sounds: newSounds)
+        if isLastSharer {
+            try? FileManager.default.trashItem(at: fileURL(for: sound), resultingItemURL: nil)
         }
-        try persist(sounds: newSounds, groups: newGroups)
-        try? FileManager.default.removeItem(at: fileURL(for: sound))
         onDelete?(sound)
     }
 
+    func entries(sharing relativePath: String) -> [Sound] {
+        sounds.filter { $0.relativePath == relativePath }
+    }
+
+    // MARK: - Scan
+
+    /// One level deep: audio files on disk not yet in the catalog are added
+    /// (`onImport` fires per addition); catalog entries whose file is gone
+    /// are pruned (`onDelete` fires per entry, so hotkeys reset even when
+    /// several entries shared the missing file).
     @discardableResult
-    func createGroup(name: String, soundIDs: [UUID]) throws -> SoundGroup {
-        let valid = soundIDs.filter { id in sounds.contains { $0.id == id } }
-        var newGroups = groups
-        for index in newGroups.indices {           // at-most-one-group invariant
-            newGroups[index].soundIDs.removeAll { valid.contains($0) }
+    func scan() throws -> (added: Int, pruned: Int) {
+        let fm = FileManager.default
+
+        var newSounds = sounds
+        var prunedSounds: [Sound] = []
+        newSounds.removeAll { sound in
+            let missing = !fm.fileExists(atPath: fileURL(for: sound).path)
+            if missing { prunedSounds.append(sound) }
+            return missing
         }
-        let group = SoundGroup(id: UUID(), name: name, soundIDs: valid)
-        newGroups.append(group)
-        try persist(sounds: sounds, groups: newGroups)
-        return group
+
+        let knownPaths = Set(newSounds.map(\.relativePath))
+        var addedSounds: [Sound] = []
+        for relativePath in try discoverAudioFiles() where !knownPaths.contains(relativePath) {
+            let name = URL(fileURLWithPath: relativePath).deletingPathExtension().lastPathComponent
+            addedSounds.append(Sound(id: UUID(), name: name, relativePath: relativePath))
+        }
+        newSounds += addedSounds
+
+        if !prunedSounds.isEmpty || !addedSounds.isEmpty {
+            try persist(sounds: newSounds)
+            refreshGroups()
+        }
+        for sound in prunedSounds { onDelete?(sound) }
+        for sound in addedSounds { onImport?(sound) }
+        return (added: addedSounds.count, pruned: prunedSounds.count)
     }
 
-    func renameGroup(_ id: UUID, to name: String) throws {
-        guard let index = groups.firstIndex(where: { $0.id == id }) else {
-            throw SoundStoreError.groupNotFound
-        }
-        var newGroups = groups
-        newGroups[index].name = name
-        try persist(sounds: sounds, groups: newGroups)
-    }
-
-    func deleteGroup(_ id: UUID) throws {
-        var newGroups = groups
-        newGroups.removeAll { $0.id == id }
-        guard newGroups.count != groups.count else { return } // idempotent
-        try persist(sounds: sounds, groups: newGroups)
-    }
-
-    func move(_ soundID: UUID, toGroup groupID: UUID?) throws {
-        guard sounds.contains(where: { $0.id == soundID }) else {
-            throw SoundStoreError.soundNotFound
-        }
-        var newGroups = groups
-        for index in newGroups.indices {
-            newGroups[index].soundIDs.removeAll { $0 == soundID }
-        }
-        if let groupID {
-            guard let index = newGroups.firstIndex(where: { $0.id == groupID }) else {
-                throw SoundStoreError.groupNotFound
-            }
-            newGroups[index].soundIDs.append(soundID)
-        }
-        try persist(sounds: sounds, groups: newGroups)
-    }
-
-    func group(containing soundID: UUID) -> SoundGroup? {
-        groups.first { $0.soundIDs.contains(soundID) }
-    }
+    // MARK: - Groups (store-side ops pulled forward from Task 2 — see report)
 
     var ungroupedSounds: [Sound] {
-        let grouped = Set(groups.flatMap(\.soundIDs))
-        return sounds.filter { !grouped.contains($0.id) }
+        sounds.filter { !$0.relativePath.contains("/") }
     }
 
     func sounds(in group: SoundGroup) -> [Sound] {
-        group.soundIDs.compactMap { id in sounds.first { $0.id == id } }
+        let prefix = "\(group.name)/"
+        return sounds.filter { $0.relativePath.hasPrefix(prefix) }
+    }
+
+    /// Derives the group a sound belongs to from its `relativePath`. `nil`
+    /// for root (ungrouped) sounds.
+    func group(of sound: Sound) -> SoundGroup? {
+        guard let slash = sound.relativePath.firstIndex(of: "/") else { return nil }
+        return SoundGroup(name: String(sound.relativePath[..<slash]))
+    }
+
+    @discardableResult
+    func createGroup(named name: String) throws -> SoundGroup {
+        try FileManager.default.createDirectory(
+            at: libraryFolder.appendingPathComponent(name, isDirectory: true),
+            withIntermediateDirectories: true)
+        refreshGroups()
+        return SoundGroup(name: name)
+    }
+
+    /// Renames the folder and rewrites `relativePath` for every entry that
+    /// shared it (duplicates included), in one persist.
+    func renameGroup(_ group: SoundGroup, to newName: String) throws {
+        guard groups.contains(where: { $0.name == group.name }) else {
+            throw SoundStoreError.groupNotFound
+        }
+        let oldURL = libraryFolder.appendingPathComponent(group.name, isDirectory: true)
+        let newURL = libraryFolder.appendingPathComponent(newName, isDirectory: true)
+        try FileManager.default.moveItem(at: oldURL, to: newURL)
+
+        let oldPrefix = "\(group.name)/"
+        var newSounds = sounds
+        for index in newSounds.indices where newSounds[index].relativePath.hasPrefix(oldPrefix) {
+            let fileName = String(newSounds[index].relativePath.dropFirst(oldPrefix.count))
+            newSounds[index].relativePath = "\(newName)/\(fileName)"
+        }
+        do {
+            try persist(sounds: newSounds)
+        } catch {
+            try? FileManager.default.moveItem(at: newURL, to: oldURL)
+            throw error
+        }
+        refreshGroups()
+    }
+
+    /// Moves every file still inside the group folder to the library root
+    /// (collision-suffixed), updates all affected entries, then removes the
+    /// now-empty folder. Idempotent: deleting an already-gone group no-ops.
+    func deleteGroup(_ group: SoundGroup) throws {
+        guard groups.contains(where: { $0.name == group.name }) else { return }
+        let folderURL = libraryFolder.appendingPathComponent(group.name, isDirectory: true)
+        let uniquePaths = Set(sounds(in: group).map(\.relativePath))
+        let oldPrefix = "\(group.name)/"
+
+        var movedPaths: [String: String] = [:] // old relativePath -> new relativePath
+        for oldPath in uniquePaths {
+            let fileName = String(oldPath.dropFirst(oldPrefix.count))
+            let base = (fileName as NSString).deletingPathExtension
+            let ext = (fileName as NSString).pathExtension
+            let newFileName = availableFileName(base: base, ext: ext, in: libraryFolder)
+            try FileManager.default.moveItem(
+                at: libraryFolder.appendingPathComponent(oldPath),
+                to: libraryFolder.appendingPathComponent(newFileName))
+            movedPaths[oldPath] = newFileName
+        }
+
+        var newSounds = sounds
+        for index in newSounds.indices {
+            if let newPath = movedPaths[newSounds[index].relativePath] {
+                newSounds[index].relativePath = newPath
+            }
+        }
+        do {
+            try persist(sounds: newSounds)
+        } catch {
+            for (oldPath, newPath) in movedPaths {
+                try? FileManager.default.moveItem(
+                    at: libraryFolder.appendingPathComponent(newPath),
+                    to: libraryFolder.appendingPathComponent(oldPath))
+            }
+            throw error
+        }
+        try? FileManager.default.removeItem(at: folderURL)
+        refreshGroups()
+    }
+
+    /// Moves the sound's FILE to `group` (nil = library root), updating
+    /// every entry that shares its `relativePath`. No-op if already there.
+    func move(_ sound: Sound, toGroup group: SoundGroup?) throws {
+        guard sounds.contains(where: { $0.id == sound.id }) else {
+            throw SoundStoreError.soundNotFound
+        }
+        if let group, !groups.contains(where: { $0.name == group.name }) {
+            throw SoundStoreError.groupNotFound
+        }
+        let currentDir = (sound.relativePath as NSString).deletingLastPathComponent
+        let targetDirName = group?.name ?? ""
+        if currentDir == targetDirName { return }
+
+        let fileName = (sound.relativePath as NSString).lastPathComponent
+        let base = (fileName as NSString).deletingPathExtension
+        let ext = (fileName as NSString).pathExtension
+        let targetDirectory = group.map { libraryFolder.appendingPathComponent($0.name, isDirectory: true) } ?? libraryFolder
+        let newFileName = availableFileName(base: base, ext: ext, in: targetDirectory)
+        let newRelativePath = group.map { "\($0.name)/\(newFileName)" } ?? newFileName
+
+        let sourceURL = fileURL(for: sound)
+        let destinationURL = targetDirectory.appendingPathComponent(newFileName)
+        try FileManager.default.moveItem(at: sourceURL, to: destinationURL)
+
+        let sharedPath = sound.relativePath
+        var newSounds = sounds
+        for index in newSounds.indices where newSounds[index].relativePath == sharedPath {
+            newSounds[index].relativePath = newRelativePath
+        }
+        do {
+            try persist(sounds: newSounds)
+        } catch {
+            try? FileManager.default.moveItem(at: destinationURL, to: sourceURL)
+            throw error
+        }
+        refreshGroups()
+    }
+
+    // MARK: - Private
+
+    /// First available `base.ext` (or `base-2.ext`, `base-3.ext`, …) inside
+    /// `directory`. Shared by import/move/deleteGroup collision handling.
+    private func availableFileName(base: String, ext: String, in directory: URL) -> String {
+        func name(_ suffix: String) -> String { ext.isEmpty ? "\(base)\(suffix)" : "\(base)\(suffix).\(ext)" }
+        var candidate = name("")
+        var counter = 1
+        while FileManager.default.fileExists(atPath: directory.appendingPathComponent(candidate).path) {
+            counter += 1
+            candidate = name("-\(counter)")
+        }
+        return candidate
+    }
+
+    private func standardizedPath(_ url: URL) -> String {
+        url.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    private func isAlreadyInLibrary(_ url: URL) -> Bool {
+        standardizedPath(url).hasPrefix(standardizedPath(libraryFolder) + "/")
+    }
+
+    /// Precondition: `isAlreadyInLibrary(url)` is true.
+    private func relativePath(of url: URL) -> String {
+        String(standardizedPath(url).dropFirst(standardizedPath(libraryFolder).count + 1))
+    }
+
+    /// Audio files one level deep under `libraryFolder` (root + first-level
+    /// subdirectories), returned as relative paths. Hidden files/dirs and
+    /// deeper nesting are ignored.
+    private func discoverAudioFiles() throws -> [String] {
+        let fm = FileManager.default
+        let rootContents = try fm.contentsOfDirectory(
+            at: libraryFolder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])
+        var results: [String] = []
+        for entry in rootContents {
+            if isDirectory(entry) {
+                let groupName = entry.lastPathComponent
+                let subContents = (try? fm.contentsOfDirectory(
+                    at: entry, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+                for file in subContents where !isDirectory(file) && audioExtensions.contains(file.pathExtension.lowercased()) {
+                    results.append("\(groupName)/\(file.lastPathComponent)")
+                }
+            } else if audioExtensions.contains(entry.pathExtension.lowercased()) {
+                results.append(entry.lastPathComponent)
+            }
+        }
+        return results
+    }
+
+    private func isDirectory(_ url: URL) -> Bool {
+        var isDir: ObjCBool = false
+        FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+        return isDir.boolValue
+    }
+
+    /// Groups = first-level subdirectories of the library folder, hidden
+    /// ignored, alphabetical. Empty folders are valid (empty pads).
+    private func refreshGroups() {
+        let fm = FileManager.default
+        guard let contents = try? fm.contentsOfDirectory(
+            at: libraryFolder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])
+        else {
+            groups = []
+            return
+        }
+        let names = contents.filter(isDirectory).map(\.lastPathComponent)
+        groups = names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { SoundGroup(name: $0) }
     }
 
     private func load() throws {
         guard FileManager.default.fileExists(atPath: catalogURL.path) else { return }
         let data = try Data(contentsOf: catalogURL)
-        if let library = try? JSONDecoder().decode(Library.self, from: data) {
+        if let library = try? JSONDecoder().decode(LibraryV3.self, from: data), library.version == 3 {
             sounds = library.sounds
-            groups = library.groups
             return
         }
-        if let legacySounds = try? JSONDecoder().decode([Sound].self, from: data) {
-            // v1 catalog: bare [Sound] array. Adopt with empty groups and
-            // rewrite the file as v2 so future loads take the fast path above.
-            sounds = legacySounds
-            groups = []
-            try? persist(sounds: legacySounds, groups: [])
+        // Task 3 replaces this: v2 `{sounds, groups}` and v1 bare `[Sound]`
+        // catalogs are real user libraries — quarantining them here would be
+        // data loss. Until Task 3's migration lands, adopt empty and leave
+        // the file untouched so a future load can migrate it.
+        if isLegacyCatalog(data) {
+            sounds = []
+            Log.persistence.info("catalog is pre-v3; migration pending (Task 3)")
             return
         }
-        // Corrupt/incompatible catalog: quarantine it and start fresh
-        // rather than bricking launch with a fatalError upstream.
-        let quarantineURL = rootURL.appendingPathComponent("library.json.corrupt-\(UUID().uuidString)")
+        // Corrupt/incompatible catalog: quarantine it and start fresh rather
+        // than bricking launch with a fatalError upstream.
+        let quarantineURL = catalogDirectory.appendingPathComponent("library.json.corrupt-\(UUID().uuidString)")
         try? FileManager.default.moveItem(at: catalogURL, to: quarantineURL)
         sounds = []
-        groups = []
     }
 
-    private func persist(sounds newSounds: [Sound], groups newGroups: [SoundGroup]) throws {
+    /// v2 catalogs decode as `{"sounds": [...], "groups": [...]}`; v1 as a
+    /// bare `[Sound]` array. Both are detected structurally (not via the
+    /// `Sound`/`Library` Decodable types, which are v3-shaped) so a legacy
+    /// catalog is recognized even if its sound entries fail to decode.
+    private func isLegacyCatalog(_ data: Data) -> Bool {
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], object["sounds"] != nil {
+            return true
+        }
+        if (try? JSONSerialization.jsonObject(with: data)) is [Any] {
+            return true
+        }
+        return false
+    }
+
+    private func persist(sounds newSounds: [Sound]) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let library = Library(sounds: newSounds, groups: newGroups)
+        let library = LibraryV3(version: 3, sounds: newSounds)
         try encoder.encode(library).write(to: catalogURL, options: .atomic)
         sounds = newSounds
-        groups = newGroups
     }
 }

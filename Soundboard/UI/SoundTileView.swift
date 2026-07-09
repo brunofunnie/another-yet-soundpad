@@ -10,7 +10,7 @@ struct SoundTileView: View {
     let onRename: () -> Void
     let onDelete: () -> Void
     let onVolumeChange: (Float) -> Void
-    let onMoveToGroup: ((UUID?) -> Void)?
+    let onMoveToGroup: ((SoundGroup?) -> Void)?
     let groupsProvider: () -> [SoundGroup]
     let onNewGroup: (() -> Void)?
     let isInGroup: Bool
@@ -21,7 +21,7 @@ struct SoundTileView: View {
     init(sound: Sound, isPlaying: Bool, onPlay: @escaping () -> Void, onStop: @escaping () -> Void,
          onTrim: @escaping () -> Void, onHotkey: @escaping () -> Void, onRename: @escaping () -> Void,
          onDelete: @escaping () -> Void, onVolumeChange: @escaping (Float) -> Void,
-         onMoveToGroup: ((UUID?) -> Void)? = nil, groupsProvider: @escaping () -> [SoundGroup] = { [] },
+         onMoveToGroup: ((SoundGroup?) -> Void)? = nil, groupsProvider: @escaping () -> [SoundGroup] = { [] },
          onNewGroup: (() -> Void)? = nil, isInGroup: Bool = false) {
         self.sound = sound
         self.isPlaying = isPlaying
@@ -100,7 +100,7 @@ struct SoundTileView: View {
             if let onMoveToGroup {
                 Menu("Move to Group") {
                     ForEach(groupsProvider()) { group in
-                        Button(group.name) { onMoveToGroup(group.id) }
+                        Button(group.name) { onMoveToGroup(group) }
                     }
                     Divider()
                     Button("New Group…") { onNewGroup?() }

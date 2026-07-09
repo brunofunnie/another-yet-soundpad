@@ -1,140 +1,158 @@
 import XCTest
 @testable import Soundboard
 
+/// `SoundGroup` is now a directory fact, not catalog state (see
+/// Soundboard/Library/SoundGroup.swift). These tests cover the store-side
+/// group operations pulled forward from Task 2 (required for the UI to keep
+/// compiling against directory-based groups — see lib-task-1-report.md).
+/// Task 2 owns fuller UI-adaptation coverage; treat this as a starting point.
 @MainActor
 final class SoundGroupTests: XCTestCase {
-    var root: URL!
+    var catalogDirectory: URL!
+    var libraryFolder: URL!
     var wav: URL!
 
     override func setUp() async throws {
-        root = FileManager.default.temporaryDirectory
+        let base = FileManager.default.temporaryDirectory
             .appendingPathComponent("SoundGroupTests-\(UUID().uuidString)", isDirectory: true)
+        catalogDirectory = base.appendingPathComponent("Catalog", isDirectory: true)
+        libraryFolder = base.appendingPathComponent("Library", isDirectory: true)
         wav = FileManager.default.temporaryDirectory
             .appendingPathComponent("grp-\(UUID().uuidString).wav")
         try TestAudioFile.makeSineWAV(at: wav)
     }
 
     override func tearDown() async throws {
-        try? FileManager.default.removeItem(at: root)
+        try? FileManager.default.removeItem(at: catalogDirectory.deletingLastPathComponent())
         try? FileManager.default.removeItem(at: wav)
     }
 
-    func makeStore(soundCount: Int = 0) throws -> (SoundStore, [Sound]) {
-        let store = try SoundStore(rootURL: root)
+    private func makeStore(soundCount: Int = 0) throws -> (SoundStore, [Sound]) {
+        let store = try SoundStore(catalogDirectory: catalogDirectory, libraryFolder: libraryFolder)
         var sounds: [Sound] = []
-        for _ in 0..<soundCount { sounds.append(try store.importSound(from: wav)) }
+        for i in 0..<soundCount {
+            let source = FileManager.default.temporaryDirectory
+                .appendingPathComponent("grp-src-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+            let fileURL = source.appendingPathComponent("sound-\(i).wav")
+            try TestAudioFile.makeSineWAV(at: fileURL)
+            sounds.append(try store.importSound(from: fileURL, toGroup: nil))
+        }
         return (store, sounds)
     }
 
-    func testLegacyCatalogMigratesToV2() throws {
-        // v1 catalog: bare [Sound] array
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let legacy = #"[{"id":"00000000-0000-0000-0000-000000000001","name":"old","fileName":"old.wav"}]"#
-        try Data(legacy.utf8).write(to: root.appendingPathComponent("library.json"))
-        let store = try SoundStore(rootURL: root)
-        XCTAssertEqual(store.sounds.count, 1)
-        XCTAssertTrue(store.groups.isEmpty)
-        // File rewritten as v2 (object with sounds/groups keys)
-        let data = try Data(contentsOf: root.appendingPathComponent("library.json"))
-        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        XCTAssertNotNil(object?["sounds"])
-        XCTAssertNotNil(object?["groups"])
+    func testCreateGroupMakesDirectoryAndListsAlphabetically() throws {
+        let (store, _) = try makeStore()
+        _ = try store.createGroup(named: "Bravo")
+        _ = try store.createGroup(named: "Alpha")
+
+        XCTAssertEqual(store.groups.map(\.name), ["Alpha", "Bravo"])
+        var isDir: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: libraryFolder.appendingPathComponent("Alpha").path, isDirectory: &isDir))
+        XCTAssertTrue(isDir.boolValue)
     }
 
     func testGroupsPersistAcrossReload() throws {
-        var groupID: UUID!
+        var soundID: UUID!
         do {
-            let (store, sounds) = try makeStore(soundCount: 2)
-            groupID = try store.createGroup(name: "Memes", soundIDs: [sounds[0].id]).id
+            let (store, sounds) = try makeStore(soundCount: 1)
+            let group = try store.createGroup(named: "Memes")
+            try store.move(sounds[0], toGroup: group)
+            soundID = sounds[0].id
         }
-        let reloaded = try SoundStore(rootURL: root)
-        XCTAssertEqual(reloaded.groups.count, 1)
-        XCTAssertEqual(reloaded.groups[0].id, groupID)
-        XCTAssertEqual(reloaded.groups[0].name, "Memes")
-        XCTAssertEqual(reloaded.groups[0].soundIDs.count, 1)
-    }
 
-    func testAtMostOneGroupInvariant() throws {
-        let (store, sounds) = try makeStore(soundCount: 1)
-        let a = try store.createGroup(name: "A", soundIDs: [sounds[0].id])
-        let b = try store.createGroup(name: "B", soundIDs: [sounds[0].id])
-        XCTAssertFalse(store.groups.first { $0.id == a.id }!.soundIDs.contains(sounds[0].id))
-        XCTAssertTrue(store.groups.first { $0.id == b.id }!.soundIDs.contains(sounds[0].id))
+        let reloaded = try SoundStore(catalogDirectory: catalogDirectory, libraryFolder: libraryFolder)
+        XCTAssertEqual(reloaded.groups.map(\.name), ["Memes"])
+        let members = reloaded.sounds(in: reloaded.groups[0])
+        XCTAssertEqual(members.map(\.id), [soundID])
+        XCTAssertEqual(members[0].relativePath, "Memes/sound-0.wav")
     }
 
     func testMoveBetweenGroupsAndUngroup() throws {
         let (store, sounds) = try makeStore(soundCount: 1)
-        let a = try store.createGroup(name: "A", soundIDs: [])
-        let b = try store.createGroup(name: "B", soundIDs: [])
-        try store.move(sounds[0].id, toGroup: a.id)
-        XCTAssertEqual(store.group(containing: sounds[0].id)?.id, a.id)
-        try store.move(sounds[0].id, toGroup: b.id)
-        XCTAssertEqual(store.group(containing: sounds[0].id)?.id, b.id)
-        try store.move(sounds[0].id, toGroup: nil)
-        XCTAssertNil(store.group(containing: sounds[0].id))
+        let a = try store.createGroup(named: "A")
+        let b = try store.createGroup(named: "B")
+
+        try store.move(sounds[0], toGroup: a)
+        XCTAssertEqual(store.group(of: store.sounds[0])?.name, "A")
+
+        try store.move(store.sounds[0], toGroup: b)
+        XCTAssertEqual(store.group(of: store.sounds[0])?.name, "B")
+
+        try store.move(store.sounds[0], toGroup: nil)
+        XCTAssertNil(store.group(of: store.sounds[0]))
+        XCTAssertTrue(store.ungroupedSounds.contains { $0.id == sounds[0].id })
+    }
+
+    func testMoveToSameGroupIsNoOp() throws {
+        let (store, sounds) = try makeStore(soundCount: 1)
+        let a = try store.createGroup(named: "A")
+        try store.move(sounds[0], toGroup: a)
+        let pathBefore = store.sounds[0].relativePath
+
+        try store.move(store.sounds[0], toGroup: a)
+
+        XCTAssertEqual(store.sounds[0].relativePath, pathBefore)
     }
 
     func testMoveToUnknownGroupThrows() throws {
         let (store, sounds) = try makeStore(soundCount: 1)
-        XCTAssertThrowsError(try store.move(sounds[0].id, toGroup: UUID())) { error in
+        let phantom = SoundGroup(name: "Nonexistent")
+        XCTAssertThrowsError(try store.move(sounds[0], toGroup: phantom)) { error in
             XCTAssertEqual(error as? SoundStoreError, .groupNotFound)
         }
     }
 
-    func testDeleteGroupReturnsSoundsToGrid() throws {
+    func testRenameGroupUpdatesFolderAndAllSharingEntries() throws {
         let (store, sounds) = try makeStore(soundCount: 1)
-        let group = try store.createGroup(name: "A", soundIDs: [sounds[0].id])
-        XCTAssertFalse(store.ungroupedSounds.contains { $0.id == sounds[0].id })
-        try store.deleteGroup(group.id)
-        XCTAssertTrue(store.groups.isEmpty)
-        XCTAssertTrue(store.ungroupedSounds.contains { $0.id == sounds[0].id })
-        XCTAssertEqual(store.sounds.count, 1) // sound NOT deleted
-    }
+        let group = try store.createGroup(named: "A")
+        try store.move(sounds[0], toGroup: group)
+        let dup = try store.duplicate(store.sounds.first { $0.id == sounds[0].id }!)
 
-    func testDeleteSoundRemovesItFromGroup() throws {
-        let (store, sounds) = try makeStore(soundCount: 1)
-        let group = try store.createGroup(name: "A", soundIDs: [sounds[0].id])
-        try store.delete(sounds[0])
-        XCTAssertTrue(store.groups.first { $0.id == group.id }!.soundIDs.isEmpty)
-    }
+        try store.renameGroup(group, to: "B")
 
-    func testSoundsInGroupPreservesOrderAndSkipsMissing() throws {
-        let (store, sounds) = try makeStore(soundCount: 3)
-        let group = try store.createGroup(
-            name: "A", soundIDs: [sounds[2].id, sounds[0].id, UUID()])
-        let members = store.sounds(in: store.groups.first { $0.id == group.id }!)
-        XCTAssertEqual(members.map(\.id), [sounds[2].id, sounds[0].id])
-    }
-
-    /// `createGroup` filters phantom IDs at write time, so it can never
-    /// produce a group with a dangling member — the only way to exercise
-    /// `sounds(in:)`'s skip-missing path is to hand-write a v2 catalog with
-    /// a dangling ID already baked in and reload.
-    func testDanglingGroupMemberSkippedAndNotCounted() throws {
-        let (_, sounds) = try makeStore(soundCount: 1)
-        let realID = sounds[0].id
-        let danglingID = UUID()
-
-        let catalogURL = root.appendingPathComponent("library.json")
-        let data = try Data(contentsOf: catalogURL)
-        var object = try JSONSerialization.jsonObject(with: data) as! [String: Any]
-        object["groups"] = [[
-            "id": UUID().uuidString,
-            "name": "Mixed",
-            "soundIDs": [realID.uuidString, danglingID.uuidString],
-        ]]
-        try JSONSerialization.data(withJSONObject: object).write(to: catalogURL)
-
-        let reloaded = try SoundStore(rootURL: root)
-        XCTAssertEqual(reloaded.groups.count, 1)
-        let members = reloaded.sounds(in: reloaded.groups[0])
-        XCTAssertEqual(members.map(\.id), [realID])
+        XCTAssertEqual(store.groups.map(\.name), ["B"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: libraryFolder.appendingPathComponent("A").path))
+        let renamed = store.sounds.filter { $0.id == sounds[0].id || $0.id == dup.id }
+        XCTAssertTrue(renamed.allSatisfy { $0.relativePath == "B/sound-0.wav" },
+                       "rename must update every entry sharing the file's path")
     }
 
     func testRenameUnknownGroupThrows() throws {
         let (store, _) = try makeStore(soundCount: 0)
-        XCTAssertThrowsError(try store.renameGroup(UUID(), to: "New Name")) { error in
+        XCTAssertThrowsError(try store.renameGroup(SoundGroup(name: "Ghost"), to: "New Name")) { error in
             XCTAssertEqual(error as? SoundStoreError, .groupNotFound)
         }
+    }
+
+    func testDeleteGroupMovesFilesToRootWithCollisionSuffix() throws {
+        let (store, sounds) = try makeStore(soundCount: 1)
+        let group = try store.createGroup(named: "A")
+        try store.move(sounds[0], toGroup: group)
+        // Pre-existing root file that will collide with the moved-out file's name.
+        let collidingSource = FileManager.default.temporaryDirectory
+            .appendingPathComponent("grp-src-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: collidingSource, withIntermediateDirectories: true)
+        let collidingFile = collidingSource.appendingPathComponent("sound-0.wav")
+        try TestAudioFile.makeSineWAV(at: collidingFile)
+        _ = try store.importSound(from: collidingFile, toGroup: nil)
+
+        try store.deleteGroup(group)
+
+        XCTAssertTrue(store.groups.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: libraryFolder.appendingPathComponent("A").path))
+        let moved = store.sounds.first { $0.id == sounds[0].id }!
+        XCTAssertEqual(moved.relativePath, "sound-0-2.wav")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.fileURL(for: moved).path))
+        XCTAssertEqual(store.sounds.count, 2, "sounds are relocated, not deleted")
+    }
+
+    func testGroupOfDerivesFromRelativePath() throws {
+        let (store, sounds) = try makeStore(soundCount: 1)
+        XCTAssertNil(store.group(of: sounds[0]))
+        let group = try store.createGroup(named: "A")
+        try store.move(sounds[0], toGroup: group)
+        XCTAssertEqual(store.group(of: store.sounds[0])?.name, "A")
     }
 }
