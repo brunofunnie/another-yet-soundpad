@@ -73,6 +73,39 @@ final class LibraryScanTests: XCTestCase {
                        "in-place import must not move the file")
     }
 
+    func testImportToGroupMovesFileIntoGroupFolder() throws {
+        let store = try makeStore()
+        let source = try externalWAV(named: "sting.wav")
+
+        let sound = try store.importSound(from: source, toGroup: "Stings")
+
+        XCTAssertEqual(sound.relativePath, "Stings/sting.wav")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path),
+                        "import to group must MOVE the source file")
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: libraryFolder.appendingPathComponent("Stings/sting.wav").path))
+        XCTAssertEqual(store.groups.map(\.name), ["Stings"])
+    }
+
+    /// In-place references only hold within the ≤1-slash relativePath
+    /// invariant. A file nested 2+ levels under the library folder must be
+    /// MOVED to the destination instead of referenced where it is.
+    func testImportOfDeeplyNestedLibraryFileMovesInsteadOfReferencing() throws {
+        let store = try makeStore()
+        let deepDir = libraryFolder.appendingPathComponent("a/b", isDirectory: true)
+        try FileManager.default.createDirectory(at: deepDir, withIntermediateDirectories: true)
+        let deepFile = deepDir.appendingPathComponent("deep.wav")
+        try TestAudioFile.makeSineWAV(at: deepFile)
+
+        let sound = try store.importSound(from: deepFile, toGroup: nil)
+
+        XCTAssertEqual(sound.relativePath, "deep.wav")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: deepFile.path),
+                        "too-deep file must be physically moved out")
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: libraryFolder.appendingPathComponent("deep.wav").path))
+    }
+
     func testImportOfFileAlreadyInLibrarySubfolderIncludesGroupInRelativePath() throws {
         let store = try makeStore()
         let groupDir = libraryFolder.appendingPathComponent("Ambience", isDirectory: true)
@@ -177,6 +210,23 @@ final class LibraryScanTests: XCTestCase {
         XCTAssertEqual(result.pruned, 1)
         XCTAssertTrue(store.sounds.isEmpty)
         XCTAssertEqual(deleted.map(\.id), [sound.id])
+    }
+
+    /// Groups derive from the filesystem, so a Finder-side folder change
+    /// with NO catalog impact (empty folder added/removed) must still be
+    /// picked up by Rescan.
+    func testScanRefreshesGroupsEvenWhenCatalogUnchanged() throws {
+        let store = try makeStore()
+        XCTAssertTrue(store.groups.isEmpty)
+        try FileManager.default.createDirectory(
+            at: libraryFolder.appendingPathComponent("NewPad", isDirectory: true),
+            withIntermediateDirectories: true)
+
+        let result = try store.scan()
+
+        XCTAssertEqual(result.added, 0)
+        XCTAssertEqual(result.pruned, 0)
+        XCTAssertEqual(store.groups.map(\.name), ["NewPad"])
     }
 
     // MARK: - Groups from subdirectories

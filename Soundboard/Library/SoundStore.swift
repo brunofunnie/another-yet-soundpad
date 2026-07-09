@@ -80,14 +80,21 @@ final class SoundStore: ObservableObject {
     func importSound(from sourceURL: URL, toGroup groupName: String? = nil) throws -> Sound {
         _ = try AVAudioFile(forReading: sourceURL) // validate readable audio
 
+        // In-place reference only holds within the ≤1-slash relativePath
+        // invariant (root or one group level). A file nested deeper falls
+        // through to the ordinary MOVE import below, relocating it to the
+        // destination (root or `groupName/`) so relativePath never gains a
+        // second slash.
         if isAlreadyInLibrary(sourceURL) {
             let relativePath = relativePath(of: sourceURL)
-            let name = URL(fileURLWithPath: relativePath).deletingPathExtension().lastPathComponent
-            let sound = Sound(id: UUID(), name: name, relativePath: relativePath)
-            try persist(sounds: sounds + [sound])
-            refreshGroups()
-            onImport?(sound)
-            return sound
+            if relativePath.filter({ $0 == "/" }).count <= 1 {
+                let name = URL(fileURLWithPath: relativePath).deletingPathExtension().lastPathComponent
+                let sound = Sound(id: UUID(), name: name, relativePath: relativePath)
+                try persist(sounds: sounds + [sound])
+                refreshGroups()
+                onImport?(sound)
+                return sound
+            }
         }
 
         let baseName = sourceURL.deletingPathExtension().lastPathComponent
@@ -195,8 +202,10 @@ final class SoundStore: ObservableObject {
 
         if !prunedSounds.isEmpty || !addedSounds.isEmpty {
             try persist(sounds: newSounds)
-            refreshGroups()
         }
+        // Unconditional: groups derive from the filesystem, and a folder can
+        // appear/vanish (Finder-side) without any catalog change at all.
+        refreshGroups()
         for sound in prunedSounds { onDelete?(sound) }
         for sound in addedSounds { onImport?(sound) }
         return (added: addedSounds.count, pruned: prunedSounds.count)
@@ -260,19 +269,36 @@ final class SoundStore: ObservableObject {
     func deleteGroup(_ group: SoundGroup) throws {
         guard groups.contains(where: { $0.name == group.name }) else { return }
         let folderURL = libraryFolder.appendingPathComponent(group.name, isDirectory: true)
-        let uniquePaths = Set(sounds(in: group).map(\.relativePath))
+        // Sorted for deterministic processing order (predictable partial-
+        // failure behavior; also makes the reversal path testable).
+        let uniquePaths = Set(sounds(in: group).map(\.relativePath)).sorted()
         let oldPrefix = "\(group.name)/"
 
         var movedPaths: [String: String] = [:] // old relativePath -> new relativePath
-        for oldPath in uniquePaths {
-            let fileName = String(oldPath.dropFirst(oldPrefix.count))
-            let base = (fileName as NSString).deletingPathExtension
-            let ext = (fileName as NSString).pathExtension
-            let newFileName = availableFileName(base: base, ext: ext, in: libraryFolder)
-            try FileManager.default.moveItem(
-                at: libraryFolder.appendingPathComponent(oldPath),
-                to: libraryFolder.appendingPathComponent(newFileName))
-            movedPaths[oldPath] = newFileName
+        func reverseMoves() {
+            for (oldPath, newPath) in movedPaths {
+                try? FileManager.default.moveItem(
+                    at: libraryFolder.appendingPathComponent(newPath),
+                    to: libraryFolder.appendingPathComponent(oldPath))
+            }
+        }
+        // Multi-file transaction: if any move throws, put every file already
+        // moved back into the group folder (best-effort) before rethrowing,
+        // so disk stays consistent with the never-persisted catalog.
+        do {
+            for oldPath in uniquePaths {
+                let fileName = String(oldPath.dropFirst(oldPrefix.count))
+                let base = (fileName as NSString).deletingPathExtension
+                let ext = (fileName as NSString).pathExtension
+                let newFileName = availableFileName(base: base, ext: ext, in: libraryFolder)
+                try FileManager.default.moveItem(
+                    at: libraryFolder.appendingPathComponent(oldPath),
+                    to: libraryFolder.appendingPathComponent(newFileName))
+                movedPaths[oldPath] = newFileName
+            }
+        } catch {
+            reverseMoves()
+            throw error
         }
 
         var newSounds = sounds
@@ -284,11 +310,7 @@ final class SoundStore: ObservableObject {
         do {
             try persist(sounds: newSounds)
         } catch {
-            for (oldPath, newPath) in movedPaths {
-                try? FileManager.default.moveItem(
-                    at: libraryFolder.appendingPathComponent(newPath),
-                    to: libraryFolder.appendingPathComponent(oldPath))
-            }
+            reverseMoves()
             throw error
         }
         try? FileManager.default.removeItem(at: folderURL)

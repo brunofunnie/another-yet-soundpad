@@ -155,4 +155,37 @@ final class SoundGroupTests: XCTestCase {
         try store.move(sounds[0], toGroup: group)
         XCTAssertEqual(store.group(of: store.sounds[0])?.name, "A")
     }
+
+    /// deleteGroup moves the group's files one by one; if a later move
+    /// throws, files already moved to the root must be moved BACK so the
+    /// on-disk layout stays consistent with the (never-persisted) catalog.
+    /// Failure injection: the group holds "a.wav" and "z.wav"; deleting
+    /// z.wav from disk (without scanning) makes its move throw. deleteGroup
+    /// processes paths in sorted order, so a.wav is guaranteed to have moved
+    /// first — the reversal path is deterministically exercised.
+    func testDeleteGroupReversesEarlierMovesWhenALaterMoveFails() throws {
+        let (store, _) = try makeStore()
+        let sourceDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("grp-src-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: sourceDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sourceDir) }
+        for name in ["a.wav", "z.wav"] {
+            let file = sourceDir.appendingPathComponent(name)
+            try TestAudioFile.makeSineWAV(at: file)
+            _ = try store.importSound(from: file, toGroup: "G")
+        }
+        let group = store.groups.first { $0.name == "G" }!
+        let zEntry = store.sounds.first { $0.relativePath == "G/z.wav" }!
+        try FileManager.default.removeItem(at: store.fileURL(for: zEntry))
+
+        XCTAssertThrowsError(try store.deleteGroup(group))
+
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: libraryFolder.appendingPathComponent("G/a.wav").path),
+            "earlier move must be reversed back into the group folder")
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: libraryFolder.appendingPathComponent("a.wav").path))
+        XCTAssertEqual(store.sounds.first { $0.relativePath == "G/a.wav" }?.relativePath, "G/a.wav")
+        XCTAssertEqual(store.groups.map(\.name), ["G"], "group must survive the failed delete")
+    }
 }
