@@ -30,8 +30,12 @@ final class SoundPlayerTests: XCTestCase {
     override func setUp() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("SoundPlayerTests-\(UUID().uuidString)", isDirectory: true)
+        let libraryFolder = root.appendingPathComponent("Library", isDirectory: true)
+        // SoundStore.init no longer creates the library folder (a vanished
+        // folder must stay detectably missing) — tests create it up front.
+        try FileManager.default.createDirectory(at: libraryFolder, withIntermediateDirectories: true)
         store = try SoundStore(catalogDirectory: root.appendingPathComponent("Catalog", isDirectory: true),
-                                libraryFolder: root.appendingPathComponent("Library", isDirectory: true))
+                                libraryFolder: libraryFolder)
         let wav = FileManager.default.temporaryDirectory
             .appendingPathComponent("sp-\(UUID().uuidString).wav")
         try TestAudioFile.makeSineWAV(at: wav, duration: 1.0) // 44100 frames

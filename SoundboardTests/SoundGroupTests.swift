@@ -17,6 +17,9 @@ final class SoundGroupTests: XCTestCase {
             .appendingPathComponent("SoundGroupTests-\(UUID().uuidString)", isDirectory: true)
         catalogDirectory = base.appendingPathComponent("Catalog", isDirectory: true)
         libraryFolder = base.appendingPathComponent("Library", isDirectory: true)
+        // SoundStore.init no longer creates the library folder (a vanished
+        // folder must stay detectably missing) — tests create it up front.
+        try FileManager.default.createDirectory(at: libraryFolder, withIntermediateDirectories: true)
         wav = FileManager.default.temporaryDirectory
             .appendingPathComponent("grp-\(UUID().uuidString).wav")
         try TestAudioFile.makeSineWAV(at: wav)

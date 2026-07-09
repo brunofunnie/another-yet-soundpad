@@ -5,6 +5,10 @@ enum SoundStoreError: Error {
     case soundNotFound
     case groupNotFound
     case invalidGroupName
+    /// The configured library folder doesn't exist (deleted, unmounted
+    /// external drive, …). Thrown by `scan()` instead of pruning — a missing
+    /// folder must never wipe the catalog.
+    case libraryFolderMissing
 }
 
 /// Audio file extensions recognized by `scan()` (Global Constraints).
@@ -56,11 +60,19 @@ final class SoundStore: ObservableObject {
     private(set) var libraryFolder: URL
     private var catalogURL: URL { catalogDirectory.appendingPathComponent("library.json") }
 
+    /// Deliberately does NOT create `libraryFolder`: a configured folder
+    /// that has vanished (deleted, external drive unmounted) must stay
+    /// detectably missing so the UI can offer Create/Choose instead of
+    /// silently resurrecting an empty folder. It's only created on explicit
+    /// app-initiated writes: `setLibraryFolder(_:)`, legacy-catalog
+    /// migration, and AppState's first-run default resolution.
+    /// `catalogDirectory` IS created (throwing on failure — genuinely fatal);
+    /// `load()`/`refreshGroups()` tolerate a missing library folder (empty
+    /// groups).
     init(catalogDirectory: URL, libraryFolder: URL) throws {
         self.catalogDirectory = catalogDirectory
         self.libraryFolder = libraryFolder
         try FileManager.default.createDirectory(at: catalogDirectory, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: libraryFolder, withIntermediateDirectories: true)
         try load()
         refreshGroups()
     }
@@ -209,6 +221,13 @@ final class SoundStore: ObservableObject {
     @discardableResult
     func scan() throws -> (added: Int, pruned: Int) {
         let fm = FileManager.default
+
+        // A missing library folder means every file "looks" gone — pruning
+        // here would wipe the whole catalog over an unmounted drive. Throw
+        // instead; the caller surfaces the missing-folder banner.
+        guard isDirectory(libraryFolder) else {
+            throw SoundStoreError.libraryFolderMissing
+        }
 
         var newSounds = sounds
         var prunedSounds: [Sound] = []
@@ -561,6 +580,13 @@ final class SoundStore: ObservableObject {
 
         let fm = FileManager.default
         let oldSoundsDir = catalogDirectory.appendingPathComponent("Sounds", isDirectory: true)
+
+        // Migration MOVES files into the library folder — an app-initiated
+        // write, so (like `setLibraryFolder`) it creates the folder itself;
+        // `init` no longer does. Throwing here lands in `load()`'s catch:
+        // the legacy catalog stays in place and migration retries next
+        // launch — better than dropping every entry on failed moves.
+        try fm.createDirectory(at: libraryFolder, withIntermediateDirectories: true)
 
         var migratedSounds: [Sound] = []
         var movedFiles: [(from: URL, to: URL)] = []

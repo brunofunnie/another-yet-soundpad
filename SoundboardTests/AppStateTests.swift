@@ -4,6 +4,16 @@ import Combine
 
 @MainActor
 final class AppStateTests: XCTestCase {
+    /// SoundStore.init no longer creates the library folder (a vanished
+    /// folder must stay detectably missing) — mirror production's first-run
+    /// mkdir by creating storeRoot/Library before constructing AppState.
+    private func makeAppState(root: URL) throws -> AppState {
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("Library", isDirectory: true),
+            withIntermediateDirectories: true)
+        return AppState(storeRoot: root)
+    }
+
     func testChildStoreChangesForwardToAppState() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("AppStateTests-\(UUID().uuidString)", isDirectory: true)
@@ -14,7 +24,7 @@ final class AppStateTests: XCTestCase {
             try? FileManager.default.removeItem(at: root)
             try? FileManager.default.removeItem(at: wav)
         }
-        let appState = AppState(storeRoot: root)
+        let appState = try makeAppState(root: root)
         var fired = 0
         let cancellable = appState.objectWillChange.sink { fired += 1 }
         try appState.store.importSound(from: wav)
@@ -26,7 +36,7 @@ final class AppStateTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("AppStateTests-\(UUID().uuidString)", isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let appState = AppState(storeRoot: root)
+        let appState = try makeAppState(root: root)
         let mic = AudioDevice(id: 9_990, uid: "test-mic-uid", name: "Test Mic", hasInput: true, hasOutput: false)
         let out = AudioDevice(id: 9_991, uid: "test-out-uid", name: "Test Out", hasInput: false, hasOutput: true)
         let updated = expectation(description: "selection re-resolved from the new device list")
@@ -46,7 +56,7 @@ final class AppStateTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("AppStateTests-\(UUID().uuidString)", isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let appState = AppState(storeRoot: root)
+        let appState = try makeAppState(root: root)
 
         let dropped = appState.store.libraryFolder.appendingPathComponent("dropped-\(UUID().uuidString).wav")
         try TestAudioFile.makeSineWAV(at: dropped)
@@ -61,20 +71,22 @@ final class AppStateTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("AppStateTests-\(UUID().uuidString)", isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let appState = AppState(storeRoot: root)
+        let appState = try makeAppState(root: root)
         XCTAssertFalse(appState.libraryFolderMissing, "folder exists right after construction")
 
         try FileManager.default.removeItem(at: appState.store.libraryFolder)
         appState.rescanLibrary()
 
         XCTAssertTrue(appState.libraryFolderMissing)
+        XCTAssertEqual(appState.toast, "Library folder missing",
+                        "missing-folder rescan must not report add/prune counts")
     }
 
     func testCreateMissingLibraryFolderRecreatesAndClearsFlag() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("AppStateTests-\(UUID().uuidString)", isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let appState = AppState(storeRoot: root)
+        let appState = try makeAppState(root: root)
         let libraryFolder = appState.store.libraryFolder
         try FileManager.default.removeItem(at: libraryFolder)
         appState.rescanLibrary()

@@ -78,7 +78,12 @@ struct SettingsView: View {
         .frame(width: 440, height: 700)
         .fileImporter(isPresented: $showFolderImporter,
                       allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result { appState.setLibraryFolder(url) }
+            switch result {
+            case .success(let url):
+                appState.setLibraryFolder(url)
+            case .failure(let error):
+                appState.showToast("Couldn't choose folder: \(error.localizedDescription)")
+            }
         }
         .onChange(of: inputUID) { appState.restartAudio() }
         .onChange(of: monitorUID) { appState.restartAudio() }

@@ -15,6 +15,9 @@ final class LibraryScanTests: XCTestCase {
             .appendingPathComponent("LibraryScanTests-\(UUID().uuidString)", isDirectory: true)
         catalogDirectory = base.appendingPathComponent("Catalog", isDirectory: true)
         libraryFolder = base.appendingPathComponent("Library", isDirectory: true)
+        // SoundStore.init no longer creates the library folder (a vanished
+        // folder must stay detectably missing) — tests create it up front.
+        try FileManager.default.createDirectory(at: libraryFolder, withIntermediateDirectories: true)
         scratchDirs = [base]
     }
 
@@ -227,6 +230,26 @@ final class LibraryScanTests: XCTestCase {
         XCTAssertEqual(result.pruned, 1)
         XCTAssertTrue(store.sounds.isEmpty)
         XCTAssertEqual(deleted.map(\.id), [sound.id])
+    }
+
+    /// A missing library folder (deleted, unmounted external drive) must
+    /// make scan() THROW, never prune — otherwise an unmounted drive would
+    /// wipe the entire catalog.
+    func testScanMissingLibraryFolderThrowsWithoutPruning() throws {
+        let store = try makeStore()
+        let sound = try store.importSound(from: try externalWAV(), toGroup: nil)
+        var deleted: [Sound] = []
+        store.onDelete = { deleted.append($0) }
+        try FileManager.default.removeItem(at: libraryFolder)
+
+        XCTAssertThrowsError(try store.scan()) { error in
+            guard case SoundStoreError.libraryFolderMissing = error else {
+                return XCTFail("expected .libraryFolderMissing, got \(error)")
+            }
+        }
+        XCTAssertEqual(store.sounds.map(\.id), [sound.id],
+                        "a missing folder must never wipe the catalog")
+        XCTAssertTrue(deleted.isEmpty, "no onDelete may fire for a missing folder")
     }
 
     /// Groups derive from the filesystem, so a Finder-side folder change

@@ -88,6 +88,9 @@ final class AppState: ObservableObject {
         // scan fires; the ordering just determines whether registerAll()'s
         // initial sweep sees these sounds or the scan's onImport callback
         // registers them individually right after.
+        // A missing library folder makes scan() throw (.libraryFolderMissing
+        // — deliberately, so it can't prune the whole catalog); `try?`
+        // tolerates it and the refresh on the next line raises the banner.
         try? store.scan()
         refreshLibraryFolderMissing()
 
@@ -103,28 +106,46 @@ final class AppState: ObservableObject {
             return URL(fileURLWithPath: saved, isDirectory: true)
         }
         let resolved = SoundStore.defaultLibraryFolder()
+        // First run: create the default folder too (SoundStore.init no
+        // longer creates it) — a fresh install must never greet the user
+        // with the missing-folder banner. A USER-configured path that later
+        // vanishes (external drive, Finder delete) is exactly the case the
+        // banner exists for, and that path takes the early return above.
+        try? FileManager.default.createDirectory(at: resolved, withIntermediateDirectories: true)
         defaults.set(resolved.path, forKey: "libraryFolderPath")
         return resolved
     }
 
     /// Rescans the library folder for on-disk changes (Finder-side adds or
     /// removals) and surfaces the result as a toast. Also used by the
-    /// "Rescan" Settings button.
+    /// "Rescan" Settings button. A missing folder gets its own toast (and
+    /// the banner, via the flag refresh) — scan() throws in that case rather
+    /// than pruning, so an unmounted drive never wipes the catalog.
     func rescanLibrary() {
-        let result = try? store.scan()
-        showToast("Rescan: \(result?.added ?? 0) added, \(result?.pruned ?? 0) removed")
+        do {
+            let result = try store.scan()
+            showToast("Rescan: \(result.added) added, \(result.pruned) removed")
+        } catch SoundStoreError.libraryFolderMissing {
+            showToast("Library folder missing")
+        } catch {
+            showToast("Rescan: 0 added, 0 removed")
+        }
         refreshLibraryFolderMissing()
     }
 
     /// Re-points the library folder (Settings "Choose…"), persists the new
-    /// path, and refreshes the missing-folder banner state.
+    /// path, and refreshes the missing-folder banner state. Choosing the
+    /// already-current folder skips the confirmation toast (nothing changed
+    /// — this also covers the banner's Create button, where the banner
+    /// disappearing is the feedback).
     func setLibraryFolder(_ url: URL) {
+        let changed = url.standardizedFileURL.path != store.libraryFolder.standardizedFileURL.path
         store.setLibraryFolder(url)
         if persistsLibraryFolderPath {
             UserDefaults.standard.set(url.path, forKey: "libraryFolderPath")
         }
         refreshLibraryFolderMissing()
-        showToast("Library folder set to \(url.lastPathComponent)")
+        if changed { showToast("Library folder set to \(url.lastPathComponent)") }
     }
 
     /// StatusBanner's "Create" action: re-creates the currently configured
