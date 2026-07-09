@@ -56,11 +56,15 @@ struct SoundTileView: View {
                     .font(.callout)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
-                if let duration {
-                    Text(SoundDisplay.formatDuration(duration))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+                // Always rendered (single-space placeholder while the async
+                // duration read hasn't landed) so the caption slot is
+                // permanently reserved — the tile's natural height must not
+                // jump when the value arrives, or differ between tiles whose
+                // durations load at different times.
+                Text(duration.map(SoundDisplay.formatDuration) ?? " ")
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, minHeight: 90)
             .padding(8)

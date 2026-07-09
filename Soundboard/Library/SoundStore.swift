@@ -150,19 +150,23 @@ final class SoundStore: ObservableObject {
     /// `durations` dictionary happens here on the main actor. Awaitable so
     /// tests can assert deterministically instead of polling — this is the
     /// test seam `refreshDurations()` wraps for production call sites.
+    ///
+    /// Reentrancy: two of these calls can overlap across the detached-read
+    /// await (every mutator fires one), so nothing captured BEFORE that
+    /// await may be written back wholesale — a pre-await snapshot of
+    /// `durations` would clobber whatever an interleaved call merged in
+    /// while this one's read was in flight. Only the KEY SET to read is
+    /// snapshotted up front; the merge and the stale-prune both work from
+    /// the CURRENT `durations`/`sounds` after the await, in one synchronous
+    /// (suspension-free) block.
     @discardableResult
     func refreshDurationsAndWait() async -> [String: TimeInterval] {
-        let currentPaths = Set(sounds.map(\.relativePath))
-        let cachedKeys = Set(durations.keys)
-        let missing = currentPaths.subtracting(cachedKeys)
-        let stale = cachedKeys.subtracting(currentPaths)
+        let missing = Set(sounds.map(\.relativePath)).subtracting(durations.keys)
 
-        var updated = durations
-        for key in stale { updated.removeValue(forKey: key) }
-
+        var patch: [String: TimeInterval] = [:]
         if !missing.isEmpty {
             let folder = libraryFolder
-            let read = await Task.detached(priority: .utility) { () -> [String: TimeInterval] in
+            patch = await Task.detached(priority: .utility) { () -> [String: TimeInterval] in
                 var results: [String: TimeInterval] = [:]
                 for relativePath in missing {
                     let url = folder.appendingPathComponent(relativePath)
@@ -171,9 +175,17 @@ final class SoundStore: ObservableObject {
                 }
                 return results
             }.value
-            for (key, value) in read { updated[key] = value }
         }
 
+        // Post-await, suspension-free: merge the patch into the CURRENT
+        // dictionary, then prune stale keys against the CURRENT catalog —
+        // both may have changed while the read was in flight, and the prune
+        // also covers a patch entry whose sound was deleted mid-read. Built
+        // in a local and assigned once so observers see a single change.
+        var updated = durations
+        for (key, value) in patch { updated[key] = value }
+        let currentPaths = Set(sounds.map(\.relativePath))
+        updated = updated.filter { currentPaths.contains($0.key) }
         durations = updated
         return durations
     }

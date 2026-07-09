@@ -156,7 +156,10 @@ struct SoundGridView: View {
     /// user-confirmed design (see report). Tiles keep full functionality via
     /// the shared factory (play/volume/context menu/drag); `inGroup` is
     /// re-derived per sound so "Remove from Group" still only shows for
-    /// sounds that actually have a group.
+    /// sounds that actually have a group. Each tile carries the same
+    /// `.onDrop` as the main grid's tiles — without it, a tile→tile drop
+    /// would fall through to the background handler, which UNGROUPS the
+    /// dragged sound instead of creating a group.
     @ViewBuilder
     private var searchResults: some View {
         let matches = SoundFilter.filtered(appState.store.sounds, query: searchQuery)
@@ -170,6 +173,9 @@ struct SoundGridView: View {
                 ForEach(matches) { sound in
                     soundTile(sound, inGroup: appState.store.group(of: sound) != nil,
                               appState: appState, targets: sheetTargets)
+                        .onDrop(of: [.plainText], isTargeted: nil) { providers in
+                            handleTileDrop(providers, onto: sound)
+                        }
                 }
             }
             .padding(12)

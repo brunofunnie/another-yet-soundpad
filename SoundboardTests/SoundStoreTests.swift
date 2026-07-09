@@ -194,6 +194,36 @@ final class SoundStoreTests: XCTestCase {
         XCTAssertNil(store.durations[sound.relativePath])
     }
 
+    /// Reentrancy guard: two refreshes overlapping across the detached-read
+    /// await must not clobber each other's merges. The first refresh is
+    /// started while only A is imported (yield lets it reach its detached
+    /// read and suspend with A as its only missing key), then B is imported
+    /// and a second refresh runs — with a snapshot-assign implementation the
+    /// first refresh's landing could wipe B's entry (or vice versa); the
+    /// merge-into-current fix keeps both regardless of completion order.
+    func testOverlappingRefreshesKeepBothDurations() async throws {
+        let store = try makeStore()
+        let a = try store.importSound(from: sourceWAV, toGroup: nil)
+
+        let first = Task { await store.refreshDurationsAndWait() }
+        await Task.yield() // let `first` reach its detached read and suspend
+
+        let secondWAV = FileManager.default.temporaryDirectory
+            .appendingPathComponent("src-overlap-\(UUID().uuidString).wav")
+        try TestAudioFile.makeSineWAV(at: secondWAV)
+        defer { try? FileManager.default.removeItem(at: secondWAV) }
+        let b = try store.importSound(from: secondWAV, toGroup: nil)
+
+        async let overlapping = store.refreshDurationsAndWait()
+        _ = await first.value
+        _ = await overlapping
+
+        XCTAssertNotNil(store.durations[a.relativePath],
+                        "first refresh's merge must survive the overlapping one")
+        XCTAssertNotNil(store.durations[b.relativePath],
+                        "second refresh's merge must survive the overlapping one")
+    }
+
     func testLegacyCatalogWithMissingSourceFileMigratesToEmptyV3() throws {
         try FileManager.default.createDirectory(at: catalogDirectory, withIntermediateDirectories: true)
         let legacyJSON = #"[{"id":"00000000-0000-0000-0000-000000000001","name":"old","fileName":"old.wav"}]"#
