@@ -195,15 +195,24 @@ final class SoundStore: ObservableObject {
         let newSound = Sound(id: UUID(), name: candidateName, relativePath: sound.relativePath,
                               trimStart: sound.trimStart, trimEnd: sound.trimEnd, gain: sound.gain)
         try persist(sounds: sounds + [newSound])
+        onImport?(newSound)
         return newSound
     }
 
+    /// Overwrites the entry's editable fields (name/trim/gain/…) with
+    /// `sound`'s. `relativePath` is deliberately NOT taken from `sound` —
+    /// it's re-resolved from the CURRENT catalog entry instead, so a stale
+    /// struct captured by the UI before a concurrent move/rename can't
+    /// silently revert the file's tracked location. File-location changes
+    /// only ever happen through `move`/`renameGroup`/`deleteGroup`.
     func update(_ sound: Sound) throws {
         guard let index = sounds.firstIndex(where: { $0.id == sound.id }) else {
             throw SoundStoreError.soundNotFound
         }
+        var updated = sound
+        updated.relativePath = sounds[index].relativePath
         var newSounds = sounds
-        newSounds[index] = sound
+        newSounds[index] = updated
         try persist(sounds: newSounds)
     }
 
@@ -213,15 +222,18 @@ final class SoundStore: ObservableObject {
     /// persist-first: catalog cleanup must succeed even if the trash
     /// operation can't (permissions, external drive unmounted, etc.).
     func delete(_ sound: Sound) throws {
-        guard sounds.contains(where: { $0.id == sound.id }) else { return }
-        let isLastSharer = sounds.filter { $0.relativePath == sound.relativePath }.count == 1
+        // Re-resolve by id: `sound` may be a struct the UI captured before a
+        // concurrent move/rename, and its stale `relativePath` must never
+        // drive which file gets trashed.
+        guard let current = sounds.first(where: { $0.id == sound.id }) else { return }
+        let isLastSharer = sounds.filter { $0.relativePath == current.relativePath }.count == 1
         var newSounds = sounds
-        newSounds.removeAll { $0.id == sound.id }
+        newSounds.removeAll { $0.id == current.id }
         try persist(sounds: newSounds)
         if isLastSharer {
-            try? FileManager.default.trashItem(at: fileURL(for: sound), resultingItemURL: nil)
+            try? FileManager.default.trashItem(at: fileURL(for: current), resultingItemURL: nil)
         }
-        onDelete?(sound)
+        onDelete?(current)
     }
 
     func entries(sharing relativePath: String) -> [Sound] {
@@ -279,7 +291,10 @@ final class SoundStore: ObservableObject {
     }
 
     func sounds(in group: SoundGroup) -> [Sound] {
-        let prefix = "\(group.name)/"
+        // Canonicalize to the on-disk-cased folder name first (APFS is
+        // case-insensitive-but-preserving) so `sounds(in: SoundGroup(name:
+        // "Rock"))` still matches entries stored under "rock/…".
+        let prefix = "\(folderName(matching: group.name) ?? group.name)/"
         return sounds.filter { $0.relativePath.hasPrefix(prefix) }
     }
 
@@ -293,6 +308,14 @@ final class SoundStore: ObservableObject {
     @discardableResult
     func createGroup(named name: String) throws -> SoundGroup {
         try validateGroupName(name)
+        // APFS is case-insensitive-but-preserving by default: mkdir-ing
+        // "rock" when "Rock" already exists on disk would silently succeed
+        // while returning a SoundGroup whose name doesn't match the real
+        // folder. Return the EXISTING on-disk-cased group instead of
+        // minting a case-mismatched one.
+        if let onDiskName = folderName(matching: name) {
+            return SoundGroup(name: onDiskName)
+        }
         try FileManager.default.createDirectory(
             at: libraryFolder.appendingPathComponent(name, isDirectory: true),
             withIntermediateDirectories: true)
@@ -350,12 +373,18 @@ final class SoundStore: ObservableObject {
         // so disk stays consistent with the never-persisted catalog.
         do {
             for oldPath in uniquePaths {
+                let sourceURL = libraryFolder.appendingPathComponent(oldPath)
+                // A member whose source file is already gone (Finder
+                // delete, external-drive hiccup, …) must not abort the
+                // whole delete — skip it. Its entry is left with a dangling
+                // relativePath; the next scan() prunes it.
+                guard FileManager.default.fileExists(atPath: sourceURL.path) else { continue }
                 let fileName = String(oldPath.dropFirst(oldPrefix.count))
                 let base = (fileName as NSString).deletingPathExtension
                 let ext = (fileName as NSString).pathExtension
                 let newFileName = availableFileName(base: base, ext: ext, in: libraryFolder)
                 try FileManager.default.moveItem(
-                    at: libraryFolder.appendingPathComponent(oldPath),
+                    at: sourceURL,
                     to: libraryFolder.appendingPathComponent(newFileName))
                 movedPaths[oldPath] = newFileName
             }
@@ -376,35 +405,61 @@ final class SoundStore: ObservableObject {
             reverseMoves()
             throw error
         }
-        try? FileManager.default.removeItem(at: folderURL)
+        // Every cataloged file has been moved out by this point, but the
+        // folder may still hold Finder-added or otherwise-uncataloged
+        // leftovers (a stray note, a non-audio file, …). Wiping those with
+        // `removeItem` would be silent, unrecoverable data loss — only
+        // remove the folder outright when nothing but hidden files remain;
+        // otherwise send it to the Trash so the user can recover it.
+        let remaining = try? FileManager.default.contentsOfDirectory(
+            at: folderURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        if let remaining, !remaining.isEmpty {
+            try? FileManager.default.trashItem(at: folderURL, resultingItemURL: nil)
+        } else {
+            try? FileManager.default.removeItem(at: folderURL)
+        }
         refreshGroups()
     }
 
     /// Moves the sound's FILE to `group` (nil = library root), updating
     /// every entry that shares its `relativePath`. No-op if already there.
+    ///
+    /// Re-resolves the CURRENT catalog entry by `sound.id` before acting
+    /// instead of trusting `sound`'s fields: a struct the UI captured
+    /// earlier (e.g. before a drag-drop callback runs) can be stale by the
+    /// time this executes — most concretely, two duplicate entries sharing
+    /// one file where the first move already relocated both, and the
+    /// second call arrives with a pre-move struct. Driving the file op off
+    /// stale data there would try to move an already-moved (or already-
+    /// nonexistent) source file. `group` is similarly canonicalized to the
+    /// on-disk folder name (case-insensitive APFS — see `folderName(matching:)`).
     func move(_ sound: Sound, toGroup group: SoundGroup?) throws {
-        guard sounds.contains(where: { $0.id == sound.id }) else {
+        guard let current = sounds.first(where: { $0.id == sound.id }) else {
             throw SoundStoreError.soundNotFound
         }
-        if let group, !groups.contains(where: { $0.name == group.name }) {
-            throw SoundStoreError.groupNotFound
+        var resolvedGroup = group
+        if let group {
+            guard let onDiskName = folderName(matching: group.name) else {
+                throw SoundStoreError.groupNotFound
+            }
+            resolvedGroup = SoundGroup(name: onDiskName)
         }
-        let currentDir = (sound.relativePath as NSString).deletingLastPathComponent
-        let targetDirName = group?.name ?? ""
-        if currentDir == targetDirName { return }
+        let currentDir = (current.relativePath as NSString).deletingLastPathComponent
+        let targetDirName = resolvedGroup?.name ?? ""
+        if currentDir.caseInsensitiveCompare(targetDirName) == .orderedSame { return }
 
-        let fileName = (sound.relativePath as NSString).lastPathComponent
+        let fileName = (current.relativePath as NSString).lastPathComponent
         let base = (fileName as NSString).deletingPathExtension
         let ext = (fileName as NSString).pathExtension
-        let targetDirectory = group.map { libraryFolder.appendingPathComponent($0.name, isDirectory: true) } ?? libraryFolder
+        let targetDirectory = resolvedGroup.map { libraryFolder.appendingPathComponent($0.name, isDirectory: true) } ?? libraryFolder
         let newFileName = availableFileName(base: base, ext: ext, in: targetDirectory)
-        let newRelativePath = group.map { "\($0.name)/\(newFileName)" } ?? newFileName
+        let newRelativePath = resolvedGroup.map { "\($0.name)/\(newFileName)" } ?? newFileName
 
-        let sourceURL = fileURL(for: sound)
+        let sourceURL = fileURL(for: current)
         let destinationURL = targetDirectory.appendingPathComponent(newFileName)
         try FileManager.default.moveItem(at: sourceURL, to: destinationURL)
 
-        let sharedPath = sound.relativePath
+        let sharedPath = current.relativePath
         var newSounds = sounds
         for index in newSounds.indices where newSounds[index].relativePath == sharedPath {
             newSounds[index].relativePath = newRelativePath
@@ -464,6 +519,15 @@ final class SoundStore: ObservableObject {
             sanitized = dotless
         }
         return sanitized.isEmpty ? "Group" : sanitized
+    }
+
+    /// Case-insensitive lookup of the ON-DISK folder name matching `name`
+    /// (APFS is typically case-insensitive-but-preserving by default, so
+    /// "Rock" and "rock" must resolve to the same group folder). Returns
+    /// the on-disk-cased name from `groups` (kept current by
+    /// `refreshGroups()`), or `nil` when no folder matches yet.
+    private func folderName(matching name: String) -> String? {
+        groups.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame })?.name
     }
 
     private func standardizedPath(_ url: URL) -> String {

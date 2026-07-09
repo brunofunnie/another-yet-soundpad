@@ -175,6 +175,21 @@ final class LibraryScanTests: XCTestCase {
         XCTAssertEqual(dup.relativePath, original.relativePath)
     }
 
+    /// I2: duplicate's hotkey was dead until relaunch because `duplicate()`
+    /// never fired `onImport` — KeyboardShortcuts' recorder is wired up by
+    /// AppState's `onImport` hook, so a duplicate with no fired hook has
+    /// nowhere for a hotkey binding to attach until the next launch re-scans.
+    func testDuplicateFiresOnImportWithTheNewEntry() throws {
+        let store = try makeStore()
+        let original = try store.importSound(from: try externalWAV(), toGroup: nil)
+        var imported: [Sound] = []
+        store.onImport = { imported.append($0) }
+
+        let dup = try store.duplicate(original)
+
+        XCTAssertEqual(imported.map(\.id), [dup.id])
+    }
+
     // MARK: - Delete
 
     func testDeleteWithDuplicateLeavesFileInPlace() throws {

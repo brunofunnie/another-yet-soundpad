@@ -198,14 +198,13 @@ final class SoundGroupTests: XCTestCase {
         XCTAssertEqual(store.sounds.filter { $0.relativePath.hasPrefix("A/") }.count, 2)
     }
 
-    /// deleteGroup moves the group's files one by one; if a later move
-    /// throws, files already moved to the root must be moved BACK so the
-    /// on-disk layout stays consistent with the (never-persisted) catalog.
-    /// Failure injection: the group holds "a.wav" and "z.wav"; deleting
-    /// z.wav from disk (without scanning) makes its move throw. deleteGroup
-    /// processes paths in sorted order, so a.wav is guaranteed to have moved
-    /// first — the reversal path is deterministically exercised.
-    func testDeleteGroupReversesEarlierMovesWhenALaterMoveFails() throws {
+    /// M1: a member whose source file is already missing (Finder deleted
+    /// it, external-drive hiccup, …) must not abort the whole delete — it's
+    /// skipped. The surviving member still moves to root and the now-empty
+    /// group folder still goes away; the missing entry is left with a
+    /// dangling relativePath for the next scan() to prune, not
+    /// force-updated to a location that doesn't exist.
+    func testDeleteGroupSkipsMemberWithMissingSourceFile() throws {
         let (store, _) = try makeStore()
         let sourceDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("grp-src-\(UUID().uuidString)", isDirectory: true)
@@ -220,14 +219,86 @@ final class SoundGroupTests: XCTestCase {
         let zEntry = store.sounds.first { $0.relativePath == "G/z.wav" }!
         try FileManager.default.removeItem(at: store.fileURL(for: zEntry))
 
-        XCTAssertThrowsError(try store.deleteGroup(group))
+        XCTAssertNoThrow(try store.deleteGroup(group))
 
         XCTAssertTrue(FileManager.default.fileExists(
-            atPath: libraryFolder.appendingPathComponent("G/a.wav").path),
-            "earlier move must be reversed back into the group folder")
+            atPath: libraryFolder.appendingPathComponent("a.wav").path),
+            "surviving member must still be moved to root")
+        XCTAssertEqual(store.sounds.first { $0.id == zEntry.id }?.relativePath, "G/z.wav",
+                        "missing-file entry is left dangling for scan() to prune, not force-updated")
+        XCTAssertFalse(store.groups.contains { $0.name == "G" },
+                        "group folder must be gone even with a dangling entry left behind")
+    }
+
+    /// C1: files/folders left behind by Finder (or anything else not in the
+    /// catalog) must be preserved, not permanently wiped, when their parent
+    /// group is deleted — the whole folder is sent to the Trash instead of
+    /// `removeItem`-ed whenever non-hidden leftovers remain. Trash contents
+    /// can't be asserted portably, so this only asserts the foreign file no
+    /// longer sits at its original path and the folder itself left the
+    /// library, while the cataloged sound survives at the root.
+    func testDeleteGroupTrashesForeignLeftoversInsteadOfDeleting() throws {
+        let (store, sounds) = try makeStore(soundCount: 1)
+        let group = try store.createGroup(named: "A")
+        try store.move(sounds[0], toGroup: group)
+        let foreignFile = libraryFolder.appendingPathComponent("A/notes.txt")
+        try Data("not a sound".utf8).write(to: foreignFile)
+
+        try store.deleteGroup(group)
+
+        XCTAssertFalse(store.groups.contains { $0.name == "A" })
         XCTAssertFalse(FileManager.default.fileExists(
-            atPath: libraryFolder.appendingPathComponent("a.wav").path))
-        XCTAssertEqual(store.sounds.first { $0.relativePath == "G/a.wav" }?.relativePath, "G/a.wav")
-        XCTAssertEqual(store.groups.map(\.name), ["G"], "group must survive the failed delete")
+            atPath: libraryFolder.appendingPathComponent("A").path),
+            "the folder must leave the library (trashed), not remain in place with the foreign file inside")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: foreignFile.path),
+                        "foreign file must not remain at its original path")
+        let moved = store.sounds.first { $0.id == sounds[0].id }!
+        XCTAssertEqual(moved.relativePath, "sound-0.wav")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.fileURL(for: moved).path),
+                       "cataloged sound must still be moved to root and survive")
+    }
+
+    // MARK: - Case-insensitive group folders (M2)
+
+    func testMoveCanonicalizesToOnDiskFolderNameCaseInsensitively() throws {
+        let (store, sounds) = try makeStore(soundCount: 1)
+        let onDisk = try store.createGroup(named: "rock") // mkdir "rock" on disk
+
+        try store.move(sounds[0], toGroup: SoundGroup(name: "Rock")) // different casing
+
+        XCTAssertEqual(store.group(of: store.sounds[0])?.name, "rock",
+                        "relativePath must canonicalize to the ON-DISK folder name")
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: libraryFolder.appendingPathComponent("rock/sound-0.wav").path))
+        XCTAssertEqual(store.sounds(in: onDisk).map(\.id), [sounds[0].id])
+        XCTAssertEqual(store.sounds(in: SoundGroup(name: "rock")).map(\.id), [sounds[0].id],
+                        "visible via sounds(in:) using the on-disk-cased group")
+    }
+
+    // MARK: - Stale-struct defense in depth (I3)
+
+    /// Grouping two duplicates (entries sharing one file) by drag: the
+    /// first drop moves BOTH entries' relativePath (they share a path), so
+    /// the second drop's callback — built from a struct captured BEFORE the
+    /// first move — arrives stale. `move` must re-resolve the current entry
+    /// by id and see it's already in the target group, not attempt to move
+    /// an already-moved (or now-nonexistent) source file.
+    func testMoveWithStaleStructOnSecondDuplicateIsANoOp() throws {
+        let (store, sounds) = try makeStore(soundCount: 1)
+        let dup = try store.duplicate(sounds[0])
+        let staleDup = dup // captured BEFORE the group move below
+        let group = try store.createGroup(named: "G")
+
+        try store.move(sounds[0], toGroup: group) // moves the shared file; both entries now "G/…"
+
+        XCTAssertNoThrow(try store.move(staleDup, toGroup: group))
+
+        let moved = store.sounds.filter { $0.id == sounds[0].id || $0.id == dup.id }
+        XCTAssertEqual(moved.count, 2)
+        XCTAssertTrue(moved.allSatisfy { $0.relativePath == "G/sound-0.wav" },
+                       "both entries in G")
+        let filesInG = try FileManager.default.contentsOfDirectory(
+            atPath: libraryFolder.appendingPathComponent("G").path)
+        XCTAssertEqual(filesInG.count, 1, "file present once in G, not collision-suffixed by a bogus re-move")
     }
 }
