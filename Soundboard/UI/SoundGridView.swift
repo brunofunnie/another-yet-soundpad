@@ -76,6 +76,11 @@ struct SoundGridView: View {
                 SettingsLink { Label("Settings", systemImage: "gear") }
             }
             ToolbarItem {
+                Button("Rescan Library", systemImage: "arrow.clockwise") {
+                    appState.rescanLibrary()
+                }
+            }
+            ToolbarItem {
                 Button("Import", systemImage: "plus") { showImporter = true }
             }
             ToolbarItem {
