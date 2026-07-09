@@ -18,6 +18,23 @@ private struct LibraryV3: Codable {
     var sounds: [Sound]
 }
 
+/// v2 catalog shape (pre-library-on-disk): `{sounds: [...], groups: [...]}`.
+/// `sounds` decodes via `Sound`'s existing `fileName`-fallback `init(from:)`
+/// (Sound.swift), so each entry's `relativePath` lands as the bare legacy
+/// filename — exactly the name under the old `catalogDirectory/Sounds/`
+/// media dir. Detected structurally by `isLegacyCatalog` and consumed only
+/// by `migrateLegacyCatalog`.
+private struct LibraryV2: Codable {
+    var sounds: [Sound]
+    var groups: [LegacyGroup]
+}
+
+private struct LegacyGroup: Codable {
+    var id: UUID
+    var name: String
+    var soundIDs: [UUID]
+}
+
 @MainActor
 final class SoundStore: ObservableObject {
     @Published private(set) var sounds: [Sound] = []
@@ -389,6 +406,23 @@ final class SoundStore: ObservableObject {
         }
     }
 
+    /// Sanitizes a v2 group name so it always passes `validateGroupName`:
+    /// "/" and ":" (folder-name-hostile — see `validateGroupName`) become
+    /// "-", surrounding whitespace is trimmed, leading "."s are stripped
+    /// (would otherwise land inside a hidden folder `refreshGroups()`
+    /// skips), and an empty result falls back to "Group".
+    private func sanitizeGroupName(_ name: String) -> String {
+        var sanitized = name
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        while sanitized.hasPrefix(".") {
+            sanitized.removeFirst()
+        }
+        sanitized = sanitized.trimmingCharacters(in: .whitespacesAndNewlines)
+        return sanitized.isEmpty ? "Group" : sanitized
+    }
+
     private func standardizedPath(_ url: URL) -> String {
         url.standardizedFileURL.resolvingSymlinksInPath().path
     }
@@ -452,13 +486,13 @@ final class SoundStore: ObservableObject {
             sounds = library.sounds
             return
         }
-        // Task 3 replaces this: v2 `{sounds, groups}` and v1 bare `[Sound]`
-        // catalogs are real user libraries — quarantining them here would be
-        // data loss. Until Task 3's migration lands, adopt empty and leave
-        // the file untouched so a future load can migrate it.
-        if isLegacyCatalog(data) {
-            sounds = []
-            Log.persistence.info("catalog is pre-v3; migration pending (Task 3)")
+        // v2 `{sounds, groups}` and v1 bare `[Sound]` catalogs are real user
+        // libraries — quarantining them would be data loss, so they're
+        // migrated in place instead. `migrateLegacyCatalog` only returns
+        // `false` when the structurally-legacy JSON doesn't actually decode
+        // as either shape (i.e. it's corrupt), in which case we fall through
+        // to the quarantine path below like any other unreadable catalog.
+        if isLegacyCatalog(data), (try migrateLegacyCatalog(data)) {
             return
         }
         // Corrupt/incompatible catalog: quarantine it and start fresh rather
@@ -466,6 +500,101 @@ final class SoundStore: ObservableObject {
         let quarantineURL = catalogDirectory.appendingPathComponent("library.json.corrupt-\(UUID().uuidString)")
         try? FileManager.default.moveItem(at: catalogURL, to: quarantineURL)
         sounds = []
+    }
+
+    /// Migrates a v2 (`{sounds, groups}`) or v1 (bare `[Sound]`) catalog into
+    /// v3: for each legacy sound, MOVES its file from the old media dir
+    /// (`catalogDirectory/Sounds/`) into the library folder — root, or a
+    /// sanitized `groupName/` subfolder when the sound's id appears in a
+    /// group's `soundIDs` (v1 has no groups, so everything lands at root).
+    /// Collisions get the store's usual `-2`, `-3`… suffix. A missing source
+    /// file drops that entry (logged) without failing the whole migration.
+    /// On success: persists v3 and removes the old `Sounds/` dir if it's now
+    /// empty. Returns `false` (no mutation, nothing persisted) when the data
+    /// doesn't actually decode as v2 or v1 despite looking legacy-shaped —
+    /// the caller treats that as corruption and quarantines it.
+    private func migrateLegacyCatalog(_ data: Data) throws -> Bool {
+        let decoder = JSONDecoder()
+        let legacySounds: [Sound]
+        let legacyGroups: [LegacyGroup]
+        if let v2 = try? decoder.decode(LibraryV2.self, from: data) {
+            legacySounds = v2.sounds
+            legacyGroups = v2.groups
+        } else if let v1 = try? decoder.decode([Sound].self, from: data) {
+            legacySounds = v1
+            legacyGroups = []
+        } else {
+            return false
+        }
+
+        // First group containing a sound's id wins (legacy data shouldn't
+        // have a sound in two groups, but this keeps the mapping total).
+        var groupNameForSoundID: [UUID: String] = [:]
+        for group in legacyGroups {
+            let sanitized = sanitizeGroupName(group.name)
+            for soundID in group.soundIDs where groupNameForSoundID[soundID] == nil {
+                groupNameForSoundID[soundID] = sanitized
+            }
+        }
+
+        let fm = FileManager.default
+        let oldSoundsDir = catalogDirectory.appendingPathComponent("Sounds", isDirectory: true)
+
+        var migratedSounds: [Sound] = []
+        var movedFiles: [(from: URL, to: URL)] = []
+        for legacySound in legacySounds {
+            // `relativePath` here is the bare legacy filename — see the
+            // `LibraryV2` doc comment above.
+            let sourceFileName = legacySound.relativePath
+            let sourceURL = oldSoundsDir.appendingPathComponent(sourceFileName)
+            guard fm.fileExists(atPath: sourceURL.path) else {
+                Log.persistence.error("migration: dropping sound id=\(legacySound.id, privacy: .public) — source file missing: \(sourceFileName, privacy: .public)")
+                continue
+            }
+
+            let groupName = groupNameForSoundID[legacySound.id]
+            let destinationDirectory = groupName.map { libraryFolder.appendingPathComponent($0, isDirectory: true) } ?? libraryFolder
+            if let groupName {
+                do {
+                    try fm.createDirectory(at: destinationDirectory, withIntermediateDirectories: true)
+                } catch {
+                    Log.persistence.error("migration: dropping sound id=\(legacySound.id, privacy: .public) — could not create group folder \(groupName, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    continue
+                }
+            }
+
+            let base = sourceURL.deletingPathExtension().lastPathComponent
+            let ext = sourceURL.pathExtension
+            let newFileName = availableFileName(base: base, ext: ext, in: destinationDirectory)
+            let destinationURL = destinationDirectory.appendingPathComponent(newFileName)
+            do {
+                try fm.moveItem(at: sourceURL, to: destinationURL)
+            } catch {
+                Log.persistence.error("migration: dropping sound id=\(legacySound.id, privacy: .public) — move failed: \(error.localizedDescription, privacy: .public)")
+                continue
+            }
+            movedFiles.append((from: sourceURL, to: destinationURL))
+
+            var migrated = legacySound
+            migrated.relativePath = groupName.map { "\($0)/\(newFileName)" } ?? newFileName
+            migratedSounds.append(migrated)
+        }
+
+        do {
+            try persist(sounds: migratedSounds)
+        } catch {
+            // Transaction order per Global Constraints: file ops first, then
+            // persist; on persist failure reverse the file ops best-effort.
+            for moved in movedFiles.reversed() {
+                try? fm.moveItem(at: moved.to, to: moved.from)
+            }
+            throw error
+        }
+
+        if let remaining = try? fm.contentsOfDirectory(atPath: oldSoundsDir.path), remaining.isEmpty {
+            try? fm.removeItem(at: oldSoundsDir)
+        }
+        return true
     }
 
     /// v2 catalogs decode as `{"sounds": [...], "groups": [...]}`; v1 as a

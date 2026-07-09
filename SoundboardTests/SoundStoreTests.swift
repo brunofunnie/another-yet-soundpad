@@ -138,10 +138,12 @@ final class SoundStoreTests: XCTestCase {
         XCTAssertNil(store.sounds[0].trimStart)
     }
 
-    /// Task 1 does NOT migrate legacy (v1/v2) catalogs — that's Task 3.
-    /// Quarantining a legacy catalog would be data loss, so `load()` instead
-    /// adopts empty and leaves the file untouched for a future migration.
-    func testLegacyCatalogLeftUntouchedPendingMigration() throws {
+    /// Task 3 migrates legacy (v1/v2) catalogs in place rather than adopting
+    /// them empty — see MigrationTests.swift for the full move/sanitize/
+    /// preserve-ids coverage. Here the sound's backing file was never
+    /// created, so migration drops the entry (logged) but still succeeds:
+    /// the catalog is rewritten as an empty v3 library, not left untouched.
+    func testLegacyCatalogWithMissingSourceFileMigratesToEmptyV3() throws {
         try FileManager.default.createDirectory(at: catalogDirectory, withIntermediateDirectories: true)
         let legacyJSON = #"[{"id":"00000000-0000-0000-0000-000000000001","name":"old","fileName":"old.wav"}]"#
         let catalogURL = catalogDirectory.appendingPathComponent("library.json")
@@ -149,10 +151,9 @@ final class SoundStoreTests: XCTestCase {
 
         let store = try makeStore()
 
-        XCTAssertTrue(store.sounds.isEmpty)
-        let names = try FileManager.default.contentsOfDirectory(atPath: catalogDirectory.path)
-        XCTAssertEqual(names, ["library.json"], "legacy catalog must not be quarantined or rewritten")
-        let stillLegacy = try Data(contentsOf: catalogURL)
-        XCTAssertEqual(String(data: stillLegacy, encoding: .utf8), legacyJSON)
+        XCTAssertTrue(store.sounds.isEmpty, "missing source file means the entry is dropped, not adopted")
+        let rewritten = try Data(contentsOf: catalogURL)
+        XCTAssertNotEqual(String(data: rewritten, encoding: .utf8), legacyJSON,
+                           "migration persists v3, replacing the legacy file")
     }
 }
