@@ -155,6 +155,23 @@ final class LibraryScanTests: XCTestCase {
         XCTAssertTrue(names.contains("clip 3"))
     }
 
+    /// The " 2"/" 3"… suffix search must only look at entries sharing the
+    /// SAME relativePath as the sound being duplicated — a same-named sound
+    /// backed by a different file must not steal the slot.
+    func testDuplicateNameSuffixScopedToSharedPathOnly() throws {
+        let store = try makeStore()
+        let original = try store.importSound(from: try externalWAV(named: "clip.wav"), toGroup: nil)
+        var decoy = try store.importSound(from: try externalWAV(named: "other.wav"), toGroup: nil)
+        decoy.name = "clip 2" // same display name as the eventual duplicate, different file
+        try store.update(decoy)
+
+        let dup = try store.duplicate(original)
+
+        XCTAssertEqual(dup.name, "clip 2",
+                        "the free name search must be scoped to clip.wav's own sharers, ignoring other.wav's entry")
+        XCTAssertEqual(dup.relativePath, original.relativePath)
+    }
+
     // MARK: - Delete
 
     func testDeleteWithDuplicateLeavesFileInPlace() throws {

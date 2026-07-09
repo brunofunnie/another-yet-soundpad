@@ -119,10 +119,18 @@ struct SoundGridView: View {
         guard droppedID != target.id,
               let dropped = appState.store.sounds.first(where: { $0.id == droppedID }) else { return false }
         do {
-            try withAnimation(.spring(duration: 0.3)) {
-                let group = try appState.store.createGroup(named: nextGroupName(for: appState))
-                try appState.store.move(target, toGroup: group)
-                try appState.store.move(dropped, toGroup: group)
+            let group = try appState.store.createGroup(named: nextGroupName(for: appState))
+            do {
+                try withAnimation(.spring(duration: 0.3)) {
+                    try appState.store.move(target, toGroup: group)
+                    try appState.store.move(dropped, toGroup: group)
+                }
+            } catch {
+                // A move failed after the folder was created — leave no
+                // orphaned empty group behind (best-effort; a failure here
+                // just means the folder lingers, which Rescan will surface).
+                try? appState.store.deleteGroup(group)
+                throw error
             }
             return true
         } catch {
@@ -231,6 +239,10 @@ func soundTile(_ sound: Sound, inGroup: Bool, appState: AppState, targets: Sound
         onTrim: { targets.trimTarget = sound },
         onHotkey: { targets.hotkeyTarget = sound },
         onRename: { targets.renameTarget = sound; targets.renameText = sound.name },
+        onDuplicate: {
+            do { try appState.store.duplicate(sound) }
+            catch { appState.showToast("Couldn't duplicate \(sound.name).") }
+        },
         onDelete: {
             appState.player.stop(sound)
             try? appState.store.delete(sound)
@@ -303,7 +315,14 @@ struct SoundTileSheetsModifier: ViewModifier {
         withAnimation(.spring(duration: 0.3)) {
             do {
                 let group = try appState.store.createGroup(named: name)
-                try appState.store.move(sound, toGroup: group)
+                do {
+                    try appState.store.move(sound, toGroup: group)
+                } catch {
+                    // Same best-effort cleanup as the drag-created-group path:
+                    // don't leave an orphaned empty group behind.
+                    try? appState.store.deleteGroup(group)
+                    throw error
+                }
             }
             catch { appState.showToast("Couldn't create group.") }
         }

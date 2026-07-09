@@ -156,6 +156,45 @@ final class SoundGroupTests: XCTestCase {
         XCTAssertEqual(store.group(of: store.sounds[0])?.name, "A")
     }
 
+    // MARK: - Name validation
+
+    func testCreateGroupRejectsInvalidNames() throws {
+        let (store, _) = try makeStore()
+        for invalid in ["", "   ", "a/b", "a:b", ".hidden", "  .hidden"] {
+            XCTAssertThrowsError(try store.createGroup(named: invalid), "name: \(invalid)") { error in
+                XCTAssertEqual(error as? SoundStoreError, .invalidGroupName)
+            }
+        }
+        XCTAssertTrue(store.groups.isEmpty, "no folder should be created for an invalid name")
+    }
+
+    func testRenameGroupRejectsInvalidNames() throws {
+        let (store, _) = try makeStore()
+        let group = try store.createGroup(named: "Original")
+        for invalid in ["", "   ", "a/b", "a:b", ".hidden"] {
+            XCTAssertThrowsError(try store.renameGroup(group, to: invalid), "name: \(invalid)") { error in
+                XCTAssertEqual(error as? SoundStoreError, .invalidGroupName)
+            }
+        }
+        XCTAssertEqual(store.groups.map(\.name), ["Original"], "the folder must not be renamed on validation failure")
+    }
+
+    // MARK: - Move moves every entry sharing the path
+
+    func testMoveMovesEveryEntrySharingThePath() throws {
+        let (store, sounds) = try makeStore(soundCount: 1)
+        let dup = try store.duplicate(sounds[0])
+        let group = try store.createGroup(named: "A")
+
+        try store.move(sounds[0], toGroup: group)
+
+        let moved = store.sounds.filter { $0.id == sounds[0].id || $0.id == dup.id }
+        XCTAssertEqual(moved.count, 2)
+        XCTAssertTrue(moved.allSatisfy { $0.relativePath == "A/sound-0.wav" },
+                       "move must update every entry sharing the file's path, not just the one passed in")
+        XCTAssertEqual(store.sounds.filter { $0.relativePath.hasPrefix("A/") }.count, 2)
+    }
+
     /// deleteGroup moves the group's files one by one; if a later move
     /// throws, files already moved to the root must be moved BACK so the
     /// on-disk layout stays consistent with the (never-persisted) catalog.

@@ -8,6 +8,7 @@ struct SoundTileView: View {
     let onTrim: () -> Void
     let onHotkey: () -> Void
     let onRename: () -> Void
+    let onDuplicate: () -> Void
     let onDelete: () -> Void
     let onVolumeChange: (Float) -> Void
     let onMoveToGroup: ((SoundGroup?) -> Void)?
@@ -20,7 +21,7 @@ struct SoundTileView: View {
 
     init(sound: Sound, isPlaying: Bool, onPlay: @escaping () -> Void, onStop: @escaping () -> Void,
          onTrim: @escaping () -> Void, onHotkey: @escaping () -> Void, onRename: @escaping () -> Void,
-         onDelete: @escaping () -> Void, onVolumeChange: @escaping (Float) -> Void,
+         onDuplicate: @escaping () -> Void, onDelete: @escaping () -> Void, onVolumeChange: @escaping (Float) -> Void,
          onMoveToGroup: ((SoundGroup?) -> Void)? = nil, groupsProvider: @escaping () -> [SoundGroup] = { [] },
          onNewGroup: (() -> Void)? = nil, isInGroup: Bool = false) {
         self.sound = sound
@@ -30,6 +31,7 @@ struct SoundTileView: View {
         self.onTrim = onTrim
         self.onHotkey = onHotkey
         self.onRename = onRename
+        self.onDuplicate = onDuplicate
         self.onDelete = onDelete
         self.onVolumeChange = onVolumeChange
         self.onMoveToGroup = onMoveToGroup
@@ -96,6 +98,7 @@ struct SoundTileView: View {
             Button("Trim…", action: onTrim)
             Button("Rename…", action: onRename)
             Button("Set Hotkey…", action: onHotkey)
+            Button("Duplicate", action: onDuplicate)
             if isPlaying { Button("Stop", action: onStop) }
             if let onMoveToGroup {
                 Menu("Move to Group") {

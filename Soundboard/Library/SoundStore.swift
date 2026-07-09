@@ -4,6 +4,7 @@ import Foundation
 enum SoundStoreError: Error {
     case soundNotFound
     case groupNotFound
+    case invalidGroupName
 }
 
 /// Audio file extensions recognized by `scan()` (Global Constraints).
@@ -131,7 +132,9 @@ final class SoundStore: ObservableObject {
         guard sounds.contains(where: { $0.id == sound.id }) else {
             throw SoundStoreError.soundNotFound
         }
-        let existingNames = Set(sounds.map(\.name))
+        // Scoped to entries sharing this file's path — a same-named sound
+        // backed by a DIFFERENT file must not steal the free-name slot.
+        let existingNames = Set(entries(sharing: sound.relativePath).map(\.name))
         var counter = 2
         var candidateName = "\(sound.name) \(counter)"
         while existingNames.contains(candidateName) {
@@ -231,6 +234,7 @@ final class SoundStore: ObservableObject {
 
     @discardableResult
     func createGroup(named name: String) throws -> SoundGroup {
+        try validateGroupName(name)
         try FileManager.default.createDirectory(
             at: libraryFolder.appendingPathComponent(name, isDirectory: true),
             withIntermediateDirectories: true)
@@ -241,6 +245,7 @@ final class SoundStore: ObservableObject {
     /// Renames the folder and rewrites `relativePath` for every entry that
     /// shared it (duplicates included), in one persist.
     func renameGroup(_ group: SoundGroup, to newName: String) throws {
+        try validateGroupName(newName)
         guard groups.contains(where: { $0.name == group.name }) else {
             throw SoundStoreError.groupNotFound
         }
@@ -368,6 +373,20 @@ final class SoundStore: ObservableObject {
             candidate = name("-\(counter)")
         }
         return candidate
+    }
+
+    /// Rejects empty/whitespace-only names, names starting with "." (would
+    /// create a hidden folder invisible to `refreshGroups()`'s
+    /// `.skipsHiddenFiles` scan), and names containing "/" or ":" (path
+    /// separators — "/" nests, and Finder maps ":" to "/" on HFS+ APIs).
+    private func validateGroupName(_ name: String) throws {
+        if name.contains("/") || name.contains(":") {
+            throw SoundStoreError.invalidGroupName
+        }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed.hasPrefix(".") {
+            throw SoundStoreError.invalidGroupName
+        }
     }
 
     private func standardizedPath(_ url: URL) -> String {
