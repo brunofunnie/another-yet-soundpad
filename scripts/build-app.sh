@@ -3,7 +3,7 @@
 # Drag it to /Applications if you want it permanently installed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-APP_NAME="Soundboard for the masses.app"
+APP_NAME="Another Yet Soundpad.app"
 
 if ! command -v xcodegen >/dev/null; then
   echo "xcodegen missing — install with: brew install xcodegen" >&2
