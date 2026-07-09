@@ -31,7 +31,15 @@ struct ContentView: View {
             if !onboardingShown { showingOnboarding = true }
         }
         .onChange(of: appState.showOnboarding) {
-            if appState.showOnboarding { showingOnboarding = true }
+            guard appState.showOnboarding else { return }
+            // Ordering matters: Settings is a separate window, so its replay
+            // button can fire while a trim/hotkey sheet or a rename/new-group
+            // alert is open on THIS window — and macOS won't stack a second
+            // sheet on top. Retract whatever is up first, then present on the
+            // next runloop tick so the dismissal has actually taken effect
+            // before the onboarding sheet comes up.
+            appState.dismissActivePresentations?()
+            DispatchQueue.main.async { showingOnboarding = true }
         }
         .sheet(isPresented: $showingOnboarding, onDismiss: {
             onboardingShown = true

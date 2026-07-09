@@ -16,7 +16,7 @@ struct OnboardingView: View {
             lines: [
                 "Your mic and your sound tiles get mixed together and sent to a virtual microphone.",
                 "Discord, Zoom, OBS — anything that can pick a mic input — hears both.",
-                "You still hear yourself and your sounds normally through your speakers."
+                "You hear your sounds through your own speakers too — your voice isn't echoed back to you."
             ]),
         OnboardingPage(
             symbol: "cable.connector",
@@ -115,6 +115,9 @@ struct OnboardingView: View {
         .frame(width: 560, height: 480)
         .background(.ultraThinMaterial)
         .preferredColorScheme(.dark)
+        // macOS Secure State Restoration can replay a previous session's
+        // @State on relaunch — always start the tour from page 1.
+        .onAppear { page = 0 }
     }
 
     private func dismiss() {

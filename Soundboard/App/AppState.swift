@@ -17,6 +17,13 @@ final class AppState: ObservableObject {
     /// Settings' "Show Onboarding" replay button; ContentView observes it
     /// and resets it back to false once the sheet is dismissed.
     @Published var showOnboarding = false
+    /// Registered by SoundGridView (which owns every trim/hotkey/rename/
+    /// new-group presentation target): closes all of them. ContentView calls
+    /// this BEFORE presenting the onboarding sheet — Settings lives in a
+    /// separate window, so its "Show Onboarding" button can fire while a
+    /// sheet or alert is already up on the main window, and macOS won't
+    /// stack a second sheet on top of it.
+    var dismissActivePresentations: (() -> Void)?
     @Published private(set) var selection = AudioSelection()
     @Published private(set) var libraryFolderMissing = false
 

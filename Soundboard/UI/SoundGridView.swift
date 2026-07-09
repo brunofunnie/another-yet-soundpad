@@ -84,6 +84,21 @@ struct SoundGridView: View {
             }
         }
         .modifier(SoundTileSheetsModifier(appState: appState, targets: sheetTargets))
+        .onAppear {
+            // All sheet/alert targets live here, so this is the one place
+            // that can retract them all. ContentView invokes it right before
+            // presenting the onboarding sheet (see AppState's doc comment).
+            // Group-popover open state is per-GroupPadView @State and not
+            // reachable from here, but popovers don't block sheet
+            // presentation — setting any target from inside a popover
+            // already auto-dismisses it (see SoundTileSheetTargets).
+            appState.dismissActivePresentations = {
+                trimTarget = nil
+                hotkeyTarget = nil
+                renameTarget = nil
+                newGroupFor = nil
+            }
+        }
     }
 
     private func importFiles(_ urls: [URL]) {
