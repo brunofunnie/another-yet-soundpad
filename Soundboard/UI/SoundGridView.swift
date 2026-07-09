@@ -371,7 +371,10 @@ func soundTile(_ sound: Sound, inGroup: Bool, appState: AppState, targets: Sound
         },
         groupsProvider: { appState.store.groups },
         onNewGroup: { targets.newGroupFor = sound },
-        isInGroup: inGroup)
+        isInGroup: inGroup,
+        duration: appState.store.durations[sound.relativePath].map {
+            SoundDisplay.effectiveDuration(full: $0, trimStart: sound.trimStart, trimEnd: sound.trimEnd)
+        })
         // `.onDrag` instead of `.draggable`: records the dragged sound in
         // DragContext so in-app drop targets can act synchronously on drop,
         // while still exporting the id as plain text (same payload the old

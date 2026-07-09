@@ -15,6 +15,11 @@ struct SoundTileView: View {
     let groupsProvider: () -> [SoundGroup]
     let onNewGroup: (() -> Void)?
     let isInGroup: Bool
+    /// Effective (post-trim) duration in seconds, supplied by the factory
+    /// from `store.durations[sound.relativePath]` + this sound's own
+    /// trims — `nil` while the store hasn't read this file's header yet
+    /// (durations load asynchronously), in which case nothing is shown.
+    let duration: TimeInterval?
 
     @State private var isHovering = false
     @State private var volume: Double
@@ -23,7 +28,7 @@ struct SoundTileView: View {
          onTrim: @escaping () -> Void, onHotkey: @escaping () -> Void, onRename: @escaping () -> Void,
          onDuplicate: @escaping () -> Void, onDelete: @escaping () -> Void, onVolumeChange: @escaping (Float) -> Void,
          onMoveToGroup: ((SoundGroup?) -> Void)? = nil, groupsProvider: @escaping () -> [SoundGroup] = { [] },
-         onNewGroup: (() -> Void)? = nil, isInGroup: Bool = false) {
+         onNewGroup: (() -> Void)? = nil, isInGroup: Bool = false, duration: TimeInterval? = nil) {
         self.sound = sound
         self.isPlaying = isPlaying
         self.onPlay = onPlay
@@ -38,6 +43,7 @@ struct SoundTileView: View {
         self.groupsProvider = groupsProvider
         self.onNewGroup = onNewGroup
         self.isInGroup = isInGroup
+        self.duration = duration
         _volume = State(initialValue: Double(sound.gain))
     }
 
@@ -50,6 +56,11 @@ struct SoundTileView: View {
                     .font(.callout)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
+                if let duration {
+                    Text(SoundDisplay.formatDuration(duration))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
             .frame(maxWidth: .infinity, minHeight: 90)
             .padding(8)

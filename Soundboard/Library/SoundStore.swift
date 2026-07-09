@@ -48,6 +48,12 @@ private struct LegacyGroup: Codable {
 final class SoundStore: ObservableObject {
     @Published private(set) var sounds: [Sound] = []
     @Published private(set) var groups: [SoundGroup] = []
+    /// Full-file duration (header read only, not the trimmed/effective
+    /// duration) keyed by `relativePath`. Populated asynchronously by
+    /// `refreshDurations()` — see its doc comment. UI computes each sound's
+    /// EFFECTIVE (trimmed) duration from this plus that sound's own
+    /// trimStart/trimEnd (`SoundDisplay.effectiveDuration`).
+    @Published private(set) var durations: [String: TimeInterval] = [:]
     /// Ids of entries dropped by the last legacy-catalog migration (no
     /// source file and nothing adoptable at the destination). Empty when no
     /// migration ran. KeyboardShortcuts persists key combos per-id in
@@ -91,6 +97,7 @@ final class SoundStore: ObservableObject {
         try FileManager.default.createDirectory(at: catalogDirectory, withIntermediateDirectories: true)
         try load()
         refreshGroups()
+        refreshDurations()
     }
 
     nonisolated static func defaultCatalogDirectory() -> URL {
@@ -110,6 +117,12 @@ final class SoundStore: ObservableObject {
     /// existing Rescan-button error handling upstream).
     func setLibraryFolder(_ url: URL) {
         libraryFolder = url
+        // The folder itself changed, so cached durations (keyed only by
+        // relativePath) can no longer be trusted even for paths that happen
+        // to still resolve — they'd point at whatever file now sits at that
+        // path in the NEW folder. Drop the whole cache so scan()'s
+        // refreshDurations() call re-reads everything fresh.
+        durations = [:]
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         try? scan()
         refreshGroups()
@@ -117,6 +130,52 @@ final class SoundStore: ObservableObject {
 
     func fileURL(for sound: Sound) -> URL {
         libraryFolder.appendingPathComponent(sound.relativePath)
+    }
+
+    // MARK: - Durations
+
+    /// Fire-and-forget entry point: kicks off `refreshDurationsAndWait()` on
+    /// a detached `Task` so callers (`init`, `importSound`, `scan`, `move`,
+    /// `renameGroup`, `deleteGroup`) never block on file header reads.
+    func refreshDurations() {
+        Task { await refreshDurationsAndWait() }
+    }
+
+    /// Diffs the catalog's current `relativePath`s against `durations`'
+    /// cached keys: reads full-file duration headers for anything missing
+    /// and drops any cached key no longer present (stale after a
+    /// move/rename/delete — the old key's gone, the new one lands in
+    /// "missing" and gets read fresh). File reads happen off the main actor
+    /// via `Task.detached`; only the merge back into the published
+    /// `durations` dictionary happens here on the main actor. Awaitable so
+    /// tests can assert deterministically instead of polling — this is the
+    /// test seam `refreshDurations()` wraps for production call sites.
+    @discardableResult
+    func refreshDurationsAndWait() async -> [String: TimeInterval] {
+        let currentPaths = Set(sounds.map(\.relativePath))
+        let cachedKeys = Set(durations.keys)
+        let missing = currentPaths.subtracting(cachedKeys)
+        let stale = cachedKeys.subtracting(currentPaths)
+
+        var updated = durations
+        for key in stale { updated.removeValue(forKey: key) }
+
+        if !missing.isEmpty {
+            let folder = libraryFolder
+            let read = await Task.detached(priority: .utility) { () -> [String: TimeInterval] in
+                var results: [String: TimeInterval] = [:]
+                for relativePath in missing {
+                    let url = folder.appendingPathComponent(relativePath)
+                    guard let file = try? AVAudioFile(forReading: url), file.processingFormat.sampleRate > 0 else { continue }
+                    results[relativePath] = Double(file.length) / file.processingFormat.sampleRate
+                }
+                return results
+            }.value
+            for (key, value) in read { updated[key] = value }
+        }
+
+        durations = updated
+        return durations
     }
 
     // MARK: - Import
@@ -144,6 +203,7 @@ final class SoundStore: ObservableObject {
                 let sound = Sound(id: UUID(), name: name, relativePath: relativePath)
                 try persist(sounds: sounds + [sound])
                 refreshGroups()
+                refreshDurations()
                 onImport?(sound)
                 return sound
             }
@@ -171,6 +231,7 @@ final class SoundStore: ObservableObject {
             throw error
         }
         refreshGroups()
+        refreshDurations()
         onImport?(sound)
         return sound
     }
@@ -233,6 +294,7 @@ final class SoundStore: ObservableObject {
         if isLastSharer {
             try? FileManager.default.trashItem(at: fileURL(for: current), resultingItemURL: nil)
         }
+        refreshDurations()
         onDelete?(current)
     }
 
@@ -279,6 +341,7 @@ final class SoundStore: ObservableObject {
         // Unconditional: groups derive from the filesystem, and a folder can
         // appear/vanish (Finder-side) without any catalog change at all.
         refreshGroups()
+        refreshDurations()
         for sound in prunedSounds { onDelete?(sound) }
         for sound in addedSounds { onImport?(sound) }
         return (added: addedSounds.count, pruned: prunedSounds.count)
@@ -347,6 +410,7 @@ final class SoundStore: ObservableObject {
             throw error
         }
         refreshGroups()
+        refreshDurations()
     }
 
     /// Moves every file still inside the group folder to the library root
@@ -419,6 +483,7 @@ final class SoundStore: ObservableObject {
             try? FileManager.default.removeItem(at: folderURL)
         }
         refreshGroups()
+        refreshDurations()
     }
 
     /// Moves the sound's FILE to `group` (nil = library root), updating
@@ -471,6 +536,7 @@ final class SoundStore: ObservableObject {
             throw error
         }
         refreshGroups()
+        refreshDurations()
     }
 
     // MARK: - Private

@@ -173,6 +173,27 @@ final class SoundStoreTests: XCTestCase {
         XCTAssertTrue(store.sounds.isEmpty, "guarded persist must not mutate in-memory state either")
     }
 
+    // MARK: - Durations (Feature 2)
+
+    func testRefreshDurationsPopulatesForImportedWAV() async throws {
+        let store = try makeStore()
+        let sound = try store.importSound(from: sourceWAV, toGroup: nil)
+        await store.refreshDurationsAndWait()
+        let duration = try XCTUnwrap(store.durations[sound.relativePath])
+        XCTAssertEqual(duration, 1.0, accuracy: 0.02, "sourceWAV is a 1s test sine wave")
+    }
+
+    func testRefreshDurationsDropsStaleKeyAfterDelete() async throws {
+        let store = try makeStore()
+        let sound = try store.importSound(from: sourceWAV, toGroup: nil)
+        await store.refreshDurationsAndWait()
+        XCTAssertNotNil(store.durations[sound.relativePath])
+
+        try store.delete(sound)
+        await store.refreshDurationsAndWait()
+        XCTAssertNil(store.durations[sound.relativePath])
+    }
+
     func testLegacyCatalogWithMissingSourceFileMigratesToEmptyV3() throws {
         try FileManager.default.createDirectory(at: catalogDirectory, withIntermediateDirectories: true)
         let legacyJSON = #"[{"id":"00000000-0000-0000-0000-000000000001","name":"old","fileName":"old.wav"}]"#
