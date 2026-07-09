@@ -35,3 +35,9 @@ Triaged from per-task and final whole-branch reviews. None block merge.
 - **Empty Sounds/ directory:** After app kill (e.g., force quit) between persist and cleanup, an empty `Sounds/` directory may remain; this is cosmetic but could be swept up in periodic maintenance.
 - **Sandbox security-scoped bookmark:** If app sandboxing is re-enabled at distribution time, the library folder path in `~/Music` will require a persistent security-scoped bookmark to maintain access across app launches.
 - **Onboarding replay:** Clicking the replay button for the onboarding wizard while the main window is closed is inert (wizard appears behind a closed window); the flow only activates after app restart. Consider adding logic to bring the window to front or queue the wizard for the next launch.
+
+## Post-final-review follow-ups (2026-07-09, library-on-disk)
+- scan() knownPaths comparison is case-sensitive — Finder-side case-rename of a group folder could double-add entries (narrow residual of the fixed case-folding issue).
+- deleteGroup reversal path lost its regression test when rewritten to skip-missing; needs failure injection.
+- Consider confirmation when switching the library folder to one containing none of the current files (switch+back destroys trims/hotkeys via prune).
+- README note: cloud-synced (dataless) placeholder files read as missing and get pruned by Rescan.
