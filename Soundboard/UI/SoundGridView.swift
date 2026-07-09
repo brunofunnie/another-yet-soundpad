@@ -171,8 +171,10 @@ struct SoundGridView: View {
         } else {
             LazyVGrid(columns: gridColumns, spacing: 12) {
                 ForEach(matches) { sound in
-                    soundTile(sound, inGroup: appState.store.group(of: sound) != nil,
-                              appState: appState, targets: sheetTargets)
+                    let group = appState.store.group(of: sound)
+                    soundTile(sound, inGroup: group != nil,
+                              appState: appState, targets: sheetTargets,
+                              groupBadge: group?.name)
                         .onDrop(of: [.plainText], isTargeted: nil) { providers in
                             handleTileDrop(providers, onto: sound)
                         }
@@ -346,7 +348,8 @@ extension SoundTileSheetTargets {
 /// in exactly one place.
 @MainActor
 @ViewBuilder
-func soundTile(_ sound: Sound, inGroup: Bool, appState: AppState, targets: SoundTileSheetTargets) -> some View {
+func soundTile(_ sound: Sound, inGroup: Bool, appState: AppState, targets: SoundTileSheetTargets,
+               groupBadge: String? = nil) -> some View {
     SoundTileView(
         sound: sound,
         isPlaying: appState.player.playingIDs.contains(sound.id),
@@ -380,7 +383,8 @@ func soundTile(_ sound: Sound, inGroup: Bool, appState: AppState, targets: Sound
         isInGroup: inGroup,
         duration: appState.store.durations[sound.relativePath].map {
             SoundDisplay.effectiveDuration(full: $0, trimStart: sound.trimStart, trimEnd: sound.trimEnd)
-        })
+        },
+        groupBadge: groupBadge)
         // `.onDrag` instead of `.draggable`: records the dragged sound in
         // DragContext so in-app drop targets can act synchronously on drop,
         // while still exporting the id as plain text (same payload the old

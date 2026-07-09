@@ -20,6 +20,9 @@ struct SoundTileView: View {
     /// trims — `nil` while the store hasn't read this file's header yet
     /// (durations load asynchronously), in which case nothing is shown.
     let duration: TimeInterval?
+    /// Group name shown as a corner badge. Only supplied in search results,
+    /// where the flat layout hides which sounds live inside a group.
+    let groupBadge: String?
 
     @State private var isHovering = false
     @State private var volume: Double
@@ -28,7 +31,8 @@ struct SoundTileView: View {
          onTrim: @escaping () -> Void, onHotkey: @escaping () -> Void, onRename: @escaping () -> Void,
          onDuplicate: @escaping () -> Void, onDelete: @escaping () -> Void, onVolumeChange: @escaping (Float) -> Void,
          onMoveToGroup: ((SoundGroup?) -> Void)? = nil, groupsProvider: @escaping () -> [SoundGroup] = { [] },
-         onNewGroup: (() -> Void)? = nil, isInGroup: Bool = false, duration: TimeInterval? = nil) {
+         onNewGroup: (() -> Void)? = nil, isInGroup: Bool = false, duration: TimeInterval? = nil,
+         groupBadge: String? = nil) {
         self.sound = sound
         self.isPlaying = isPlaying
         self.onPlay = onPlay
@@ -44,6 +48,7 @@ struct SoundTileView: View {
         self.onNewGroup = onNewGroup
         self.isInGroup = isInGroup
         self.duration = duration
+        self.groupBadge = groupBadge
         _volume = State(initialValue: Double(sound.gain))
     }
 
@@ -92,6 +97,26 @@ struct SoundTileView: View {
                 .overlay(RoundedRectangle(cornerRadius: Theme.cornerRadius).strokeBorder(Theme.tileBorder, lineWidth: 1))
                 .shadow(color: isPlaying ? Theme.accent.opacity(0.5) : .clear, radius: 12)
         )
+        .overlay(alignment: .topLeading) {
+            // Membership badge for flat search results: which folder this
+            // sound lives in ("none" = ungrouped tiles show nothing).
+            if let groupBadge {
+                HStack(spacing: 3) {
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 8))
+                    Text(groupBadge)
+                        .font(.caption2)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(Theme.accent)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.tileBorder, lineWidth: 1))
+                .padding(5)
+                .allowsHitTesting(false)
+            }
+        }
         .overlay(alignment: .topTrailing) {
             if isPlaying {
                 Button(action: onStop) {
