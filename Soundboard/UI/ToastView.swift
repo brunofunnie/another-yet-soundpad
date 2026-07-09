@@ -9,6 +9,6 @@ struct ToastView: View {
             .padding(.vertical, 10)
             .background(.regularMaterial, in: Capsule())
             .shadow(radius: 4)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .transition(.move(edge: .top).combined(with: .opacity))
     }
 }

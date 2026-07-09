@@ -14,10 +14,10 @@ struct ContentView: View {
             }
         }
         .background(WindowAccessor())
-        .overlay(alignment: .bottom) {
+        .overlay(alignment: .top) {
             if let toast = appState.toast {
                 ToastView(message: toast)
-                    .padding(.bottom, 16)
+                    .padding(.top, 12)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: appState.toast)
