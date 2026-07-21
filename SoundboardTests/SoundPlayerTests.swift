@@ -135,4 +135,50 @@ final class SoundPlayerTests: XCTestCase {
         XCTAssertTrue(mixer.played.isEmpty)
         XCTAssertFalse(player.playingIDs.contains(sound.id))
     }
+
+    func testTilePreviewPlaysMonitorOnlyWithTrimAndSetsState() throws {
+        var trimmed = sound!
+        trimmed.trimStart = 0.25
+        trimmed.trimEnd = 0.75
+        try store.update(trimmed)
+        player.preview(trimmed)
+        XCTAssertEqual(mixer.played.count, 0)
+        XCTAssertEqual(monitor.played.count, 1)
+        XCTAssertEqual(monitor.played[0].segment.start, 11_025)
+        XCTAssertEqual(monitor.played[0].segment.count, 22_050)
+        XCTAssertEqual(player.previewingSoundID, sound.id)
+        XCTAssertTrue(player.playingIDs.isEmpty)
+    }
+
+    func testPreviewFinishClearsPreviewState() {
+        player.preview(sound)
+        monitor.finishHandlers[monitor.played[0].id]?()
+        XCTAssertNil(player.previewingSoundID)
+    }
+
+    func testStopPreviewStopsMonitorAndClearsState() {
+        player.preview(sound)
+        let previewID = monitor.played[0].id
+        player.stopPreview()
+        XCTAssertEqual(monitor.stopped, [previewID])
+        XCTAssertNil(player.previewingSoundID)
+    }
+
+    func testPreviewMissingFileReportsErrorWithoutState() throws {
+        var errors: [String] = []
+        player.onError = { errors.append($0) }
+        var ghost = sound!
+        ghost.relativePath = "missing-\(UUID().uuidString).wav"
+        player.preview(ghost)
+        XCTAssertEqual(errors.count, 1)
+        XCTAssertNil(player.previewingSoundID)
+        XCTAssertTrue(monitor.played.isEmpty)
+    }
+
+    func testTrimEditorPreviewClearsTilePreviewState() {
+        player.preview(sound)
+        XCTAssertNotNil(player.previewingSoundID)
+        player.preview(url: store.fileURL(for: sound), trimStart: nil, trimEnd: nil, gain: 1)
+        XCTAssertNil(player.previewingSoundID)
+    }
 }

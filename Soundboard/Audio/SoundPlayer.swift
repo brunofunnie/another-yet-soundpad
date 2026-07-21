@@ -4,6 +4,10 @@ import AVFoundation
 @MainActor
 final class SoundPlayer: ObservableObject {
     @Published private(set) var playingIDs: Set<UUID> = []
+    /// Sound currently auditioning via the tile preview button (monitor
+    /// only). Nil when nothing is previewing or the trim editor owns the
+    /// preview channel.
+    @Published private(set) var previewingSoundID: UUID?
     var onError: ((String) -> Void)?
 
     private let mixerOutput: SoundOutput
@@ -15,6 +19,7 @@ final class SoundPlayer: ObservableObject {
     // some setups (bug: tile "playing" state never clears). This timer-based
     // fallback clears the state on its own if the completion never shows up.
     private var finishFallbacks: [UUID: Task<Void, Never>] = [:]
+    private var previewFallback: Task<Void, Never>?
 
     init(mixerOutput: SoundOutput, monitorOutput: SoundOutput, store: SoundStore) {
         self.mixerOutput = mixerOutput
@@ -82,9 +87,53 @@ final class SoundPlayer: ObservableObject {
         finishFallbacks[id] = nil
     }
 
+    /// Tile preview: plays the sound (trims + gain applied) on the monitor
+    /// only, so the call doesn't hear it. Replaces any prior preview.
+    func preview(_ sound: Sound) {
+        let url = store.fileURL(for: sound)
+        guard let file = try? AVAudioFile(forReading: url) else {
+            onError?("Can't preview \"\(sound.name)\" — file missing or unreadable.")
+            return
+        }
+        guard let segment = TrimMath.frameRange(
+            trimStart: sound.trimStart, trimEnd: sound.trimEnd,
+            sampleRate: file.processingFormat.sampleRate, fileLength: file.length)
+        else {
+            onError?("Can't preview \"\(sound.name)\" — trim range is invalid.")
+            return
+        }
+        previewingSoundID = sound.id
+        let duration = Double(segment.count) / file.processingFormat.sampleRate
+        schedulePreviewFallback(duration: duration)
+        monitorOutput.play(fileAt: url, segment: segment, gain: sound.gain, id: previewID) { [weak self] in
+            // A replaced preview's completion may fire late; only clear if
+            // this sound still owns the preview channel.
+            guard let self, self.previewingSoundID == sound.id else { return }
+            self.clearPreviewState()
+        }
+    }
+
+    /// Same belt-and-braces as `scheduleFinishFallback`: clears the tile
+    /// preview state if the monitor completion never arrives.
+    private func schedulePreviewFallback(duration: TimeInterval) {
+        previewFallback?.cancel()
+        previewFallback = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(duration + 1.0))
+            guard !Task.isCancelled else { return }
+            self?.clearPreviewState()
+        }
+    }
+
+    private func clearPreviewState() {
+        previewFallback?.cancel()
+        previewFallback = nil
+        previewingSoundID = nil
+    }
+
     /// Trim-editor preview: plays a candidate range on the monitor only,
     /// so the people in your call don't hear you editing.
     func preview(url: URL, trimStart: TimeInterval?, trimEnd: TimeInterval?, gain: Float) {
+        clearPreviewState()
         guard let file = try? AVAudioFile(forReading: url),
               let segment = TrimMath.frameRange(
                   trimStart: trimStart, trimEnd: trimEnd,
@@ -94,6 +143,7 @@ final class SoundPlayer: ObservableObject {
     }
 
     func stopPreview() {
+        clearPreviewState()
         monitorOutput.stop(id: previewID)
     }
 }
