@@ -77,15 +77,8 @@ struct SoundTileView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             VStack(spacing: 8) {
-                // Symmetric fixed-width slots keep the play icon visually
-                // centered whether or not the preview button is showing.
-                HStack(spacing: 6) {
-                    Color.clear.frame(width: 24, height: 24)
-                    Image(systemName: isPlaying ? "speaker.wave.3.fill" : "play.circle")
-                        .font(.system(size: 28))
-                    previewButton
-                        .frame(width: 24, height: 24)
-                }
+                Image(systemName: isPlaying ? "speaker.wave.3.fill" : "play.circle")
+                    .font(.system(size: 28))
                 Text(sound.name)
                     .font(.callout)
                     .lineLimit(2)
@@ -127,24 +120,27 @@ struct SoundTileView: View {
                 .shadow(color: isPlaying ? Theme.accent.opacity(0.5) : .clear, radius: 12)
         )
         .overlay(alignment: .topLeading) {
-            // Membership badge for flat search results: which folder this
-            // sound lives in ("none" = ungrouped tiles show nothing).
-            if let groupBadge {
-                HStack(spacing: 3) {
-                    Image(systemName: "folder.fill")
-                        .font(.system(size: 8))
-                    Text(groupBadge)
-                        .font(.caption2)
-                        .lineLimit(1)
+            HStack(spacing: 4) {
+                previewButton
+                // Membership badge for flat search results: which folder this
+                // sound lives in ("none" = ungrouped tiles show nothing).
+                if let groupBadge {
+                    HStack(spacing: 3) {
+                        Image(systemName: "folder.fill")
+                            .font(.system(size: 8))
+                        Text(groupBadge)
+                            .font(.caption2)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.tileBorder, lineWidth: 1))
+                    .allowsHitTesting(false)
                 }
-                .foregroundStyle(Theme.accent)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(Theme.tileBorder, lineWidth: 1))
-                .padding(5)
-                .allowsHitTesting(false)
             }
+            .padding(5)
         }
         .overlay(alignment: .topTrailing) {
             if isPlaying {
