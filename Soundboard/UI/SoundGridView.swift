@@ -355,6 +355,14 @@ func soundTile(_ sound: Sound, inGroup: Bool, appState: AppState, targets: Sound
         isPlaying: appState.player.playingIDs.contains(sound.id),
         onPlay: { appState.player.trigger(sound) },
         onStop: { appState.player.stop(sound) },
+        isPreviewing: appState.player.previewingSoundID == sound.id,
+        onPreviewToggle: {
+            if appState.player.previewingSoundID == sound.id {
+                appState.player.stopPreview()
+            } else {
+                appState.player.preview(sound)
+            }
+        },
         onTrim: { targets.trimTarget = sound },
         onHotkey: { targets.hotkeyTarget = sound },
         onRename: { targets.renameTarget = sound; targets.renameText = sound.name },

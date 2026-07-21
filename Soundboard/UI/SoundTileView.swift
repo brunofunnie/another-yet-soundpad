@@ -5,6 +5,10 @@ struct SoundTileView: View {
     let isPlaying: Bool
     let onPlay: () -> Void
     let onStop: () -> Void
+    /// True while this tile's sound is auditioning on the monitor (tile
+    /// preview button). Drives the button's icon + persistent visibility.
+    let isPreviewing: Bool
+    let onPreviewToggle: () -> Void
     let onTrim: () -> Void
     let onHotkey: () -> Void
     let onRename: () -> Void
@@ -28,6 +32,7 @@ struct SoundTileView: View {
     @State private var volume: Double
 
     init(sound: Sound, isPlaying: Bool, onPlay: @escaping () -> Void, onStop: @escaping () -> Void,
+         isPreviewing: Bool = false, onPreviewToggle: @escaping () -> Void = {},
          onTrim: @escaping () -> Void, onHotkey: @escaping () -> Void, onRename: @escaping () -> Void,
          onDuplicate: @escaping () -> Void, onDelete: @escaping () -> Void, onVolumeChange: @escaping (Float) -> Void,
          onMoveToGroup: ((SoundGroup?) -> Void)? = nil, groupsProvider: @escaping () -> [SoundGroup] = { [] },
@@ -37,6 +42,8 @@ struct SoundTileView: View {
         self.isPlaying = isPlaying
         self.onPlay = onPlay
         self.onStop = onStop
+        self.isPreviewing = isPreviewing
+        self.onPreviewToggle = onPreviewToggle
         self.onTrim = onTrim
         self.onHotkey = onHotkey
         self.onRename = onRename
@@ -52,11 +59,33 @@ struct SoundTileView: View {
         _volume = State(initialValue: Double(sound.gain))
     }
 
+    /// Monitor-only audition toggle. A Button consumes the click, so it
+    /// never falls through to the tile's play tap gesture.
+    @ViewBuilder private var previewButton: some View {
+        if isHovering || isPreviewing {
+            Button(action: onPreviewToggle) {
+                Image(systemName: isPreviewing ? "stop.fill" : "headphones")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(isPreviewing ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.secondary))
+            }
+            .buttonStyle(.plain)
+            .help(isPreviewing ? "Stop preview" : "Preview — only you hear it")
+            .transition(.opacity)
+        }
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
             VStack(spacing: 8) {
-                Image(systemName: isPlaying ? "speaker.wave.3.fill" : "play.circle")
-                    .font(.system(size: 28))
+                // Symmetric fixed-width slots keep the play icon visually
+                // centered whether or not the preview button is showing.
+                HStack(spacing: 6) {
+                    Color.clear.frame(width: 24, height: 24)
+                    Image(systemName: isPlaying ? "speaker.wave.3.fill" : "play.circle")
+                        .font(.system(size: 28))
+                    previewButton
+                        .frame(width: 24, height: 24)
+                }
                 Text(sound.name)
                     .font(.callout)
                     .lineLimit(2)
