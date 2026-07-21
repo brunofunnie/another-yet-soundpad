@@ -7,6 +7,11 @@ struct TrimEditorView: View {
 
     let sound: Sound
     @State private var peaks: [Float] = []
+    /// Full-track peaks cached at load so "Full track" restores instantly.
+    @State private var fullPeaks: [Float] = []
+    /// Non-nil while zoomed into a sub-window of the track.
+    @State private var visibleRange: ClosedRange<TimeInterval>?
+    @State private var zoomRenderTask: Task<Void, Never>?
     @State private var duration: TimeInterval = 0
     @State private var trimStart: TimeInterval = 0
     @State private var trimEnd: TimeInterval = 0
@@ -26,8 +31,24 @@ struct TrimEditorView: View {
             } else {
                 WaveformView(peaks: peaks, duration: duration,
                              trimStart: $trimStart, trimEnd: $trimEnd,
-                             playheadTime: playhead)
+                             playheadTime: playhead,
+                             visibleRange: visibleRange,
+                             onDragEnded: handleDragEnded)
                     .frame(height: 120)
+                    .overlay(alignment: .topTrailing) {
+                        if visibleRange != nil {
+                            Button {
+                                resetZoom()
+                            } label: {
+                                Label("Full track", systemImage: "magnifyingglass.minus")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.borderless)
+                            .padding(4)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .help("Show the whole track")
+                        }
+                    }
                 HStack {
                     Text(timeString(trimStart)).monospacedDigit()
                     Spacer()
@@ -100,6 +121,33 @@ struct TrimEditorView: View {
         playhead = nil
     }
 
+    /// Auto-zoom decision, made only when a handle drag ends: if the
+    /// selection is small relative to the visible span, re-render peaks for
+    /// a padded window around it. Failures keep the current view.
+    private func handleDragEnded() {
+        let visible = visibleRange ?? 0...duration
+        guard let window = TrimZoom.zoomWindow(selectionStart: trimStart, selectionEnd: trimEnd,
+                                               visible: visible, fullDuration: duration),
+              window != visible else { return }
+        let url = appState.store.fileURL(for: sound)
+        zoomRenderTask?.cancel()
+        zoomRenderTask = Task {
+            guard let zoomed = try? await WaveformRenderer.peaks(
+                      forFileAt: url, bucketCount: 400,
+                      startTime: window.lowerBound, endTime: window.upperBound),
+                  !zoomed.isEmpty, !Task.isCancelled else { return }
+            peaks = zoomed
+            visibleRange = window
+        }
+    }
+
+    private func resetZoom() {
+        zoomRenderTask?.cancel()
+        zoomRenderTask = nil
+        peaks = fullPeaks
+        visibleRange = nil
+    }
+
     private func load() async {
         let url = appState.store.fileURL(for: sound)
         guard let file = try? AVAudioFile(forReading: url) else {
@@ -111,6 +159,7 @@ struct TrimEditorView: View {
         trimEnd = sound.trimEnd ?? duration
         gain = sound.gain
         peaks = (try? await WaveformRenderer.peaks(forFileAt: url, bucketCount: 400)) ?? []
+        fullPeaks = peaks
         if peaks.isEmpty { loadFailed = true }
     }
 
