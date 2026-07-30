@@ -12,6 +12,12 @@ enum SoundFilter {
     static func filtered(_ sounds: [Sound], query: String) -> [Sound] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return sounds }
-        return sounds.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+        let words = trimmed
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+        guard !words.isEmpty else { return sounds }
+        return sounds.filter { sound in
+            words.allSatisfy { sound.name.localizedCaseInsensitiveContains($0) }
+        }
     }
 }

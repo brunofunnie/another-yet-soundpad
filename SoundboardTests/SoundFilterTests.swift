@@ -37,4 +37,26 @@ final class SoundFilterTests: XCTestCase {
         let sounds = [sound("Air Horn")]
         XCTAssertEqual(SoundFilter.filtered(sounds, query: "  Horn  ").map(\.name), ["Air Horn"])
     }
+
+    func testMultipleWordsAllMustMatch() {
+        let sounds = [sound("Air Horn"), sound("Boo"), sound("Female Blah")]
+        let result = SoundFilter.filtered(sounds, query: "fem bla")
+        XCTAssertEqual(result.map(\.name), ["Female Blah"])
+    }
+
+    func testMultipleWordsPartialMatchExcluded() {
+        let sounds = [sound("Air Horn"), sound("Female Blah"), sound("Blah")]
+        let result = SoundFilter.filtered(sounds, query: "fem bla")
+        XCTAssertEqual(result.map(\.name), ["Female Blah"])
+    }
+
+    func testMultipleWordsCaseInsensitive() {
+        let sounds = [sound("Female Blah")]
+        XCTAssertEqual(SoundFilter.filtered(sounds, query: "FEM BLA").map(\.name), ["Female Blah"])
+    }
+
+    func testMultipleWordsExtraWhitespace() {
+        let sounds = [sound("Female Blah")]
+        XCTAssertEqual(SoundFilter.filtered(sounds, query: "  fem   bla  ").map(\.name), ["Female Blah"])
+    }
 }
