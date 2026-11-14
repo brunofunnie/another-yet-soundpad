@@ -4,6 +4,12 @@ A macOS soundboard that other apps can hear. Your voice and your sound clips
 are mixed together and sent into a virtual microphone — pick "BlackHole 2ch"
 as the mic in Discord, Zoom, or any game, and everyone hears both.
 
+## Electron / Linux version
+
+A separate [Electron version for Linux](https://github.com/brunofunnie/another-yet-soundpad-electron)
+is available. This repository remains the native macOS app written in Swift;
+the Electron project has its own repository and independent history.
+
 ## Requirements
 
 - macOS 14 or later
